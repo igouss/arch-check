@@ -28,8 +28,8 @@ fn all_cross_language_negative_fixtures_fail_with_expected_lints() {
         "fixture parity suite failed:\nstdout: {stdout}\nstderr: {stderr}"
     );
     assert!(
-        stdout.contains("56 negative fixtures verified"),
-        "expected 56 fixtures verified, got: {stdout}"
+        stdout.contains("62 negative fixtures verified"),
+        "expected 62 fixtures verified, got: {stdout}"
     );
 }
 
@@ -56,7 +56,7 @@ fn ast_extractors_avoid_false_positives_on_strings_comments_and_private_items() 
     fs::write(
         tmp.join("packages/clean/src/index.ts"),
         r#"
-// mentions fetch(), Date.now(), process.env, console.log, async, any in normal prose
+/** mentions fetch(), Date.now(), process.env, console.log, async, any in doc prose */
 const msg = "import fs from 'node:fs'; fetch(); window.location; Date.now(); console.log()"
 export function check(obj: { window: string; fetch: () => string }): string {
   return obj.window + obj.fetch() + msg
@@ -172,7 +172,7 @@ fn blood_tree_sitter_catches_needs_and_inline_tests_without_string_false_positiv
     .unwrap();
     fs::write(
         tmp.join("packages/clean/src/lib.blood"),
-        "// mentions extern, scope, fork, needs, std.sys.Fs in comment\npub fn label() -> str {\n    \"extern service X; scope { fork {} }; std.sys.Fs.read_text\"\n}\n",
+        "/// mentions extern, scope, fork, needs, std.sys.Fs in doc comment\npub fn label() -> str {\n    \"extern service X; scope { fork {} }; std.sys.Fs.read_text\"\n}\n",
     )
     .unwrap();
 
@@ -300,7 +300,6 @@ fn clippy_style_cli_flags_toml_config_and_explain_work_end_to_end() {
     )
     .unwrap();
 
-    // Config sets `async_in_domain = "warn"`: succeeds with warning.
     let warn_run = Command::new(bin())
         .arg("check")
         .arg(&tmp)
@@ -313,7 +312,6 @@ fn clippy_style_cli_flags_toml_config_and_explain_work_end_to_end() {
         "expected warning diagnostic: {warn_stderr}"
     );
 
-    // `-D warnings` turns warning into failure.
     let deny_warn = Command::new(bin())
         .args(["check", tmp.to_str().unwrap(), "-D", "warnings"])
         .output()
@@ -326,7 +324,6 @@ fn clippy_style_cli_flags_toml_config_and_explain_work_end_to_end() {
         String::from_utf8_lossy(&deny_warn.stderr).contains("error[arch::async_in_domain]")
     );
 
-    // `-A arch::purity` silences the entire purity group.
     let allow_run = Command::new(bin())
         .args(["check", tmp.to_str().unwrap(), "-A", "arch::purity"])
         .output()
@@ -334,7 +331,6 @@ fn clippy_style_cli_flags_toml_config_and_explain_work_end_to_end() {
     assert!(allow_run.status.success());
     assert!(String::from_utf8_lossy(&allow_run.stderr).trim().is_empty());
 
-    // `arch-check explain impure_core` describes the lint cleanly.
     let explain = Command::new(bin())
         .args(["explain", "impure_core"])
         .output()
@@ -344,4 +340,95 @@ fn clippy_style_cli_flags_toml_config_and_explain_work_end_to_end() {
     assert!(explain.status.success());
     assert!(explain_out.contains("Lint:        arch::impure_core"));
     assert!(explain_out.contains("Group:       arch::purity"));
+}
+
+#[test]
+fn test_reads_repo_files_and_implementation_comments_are_blocked_while_fixtures_docs_and_covers_pass() {
+    let tmp = std::env::temp_dir().join("arch-check-v050-lints-test");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("crates/clean/src")).unwrap();
+    fs::create_dir_all(tmp.join("crates/clean/tests")).unwrap();
+    fs::create_dir_all(tmp.join("packages/clean-ts/src")).unwrap();
+    fs::create_dir_all(tmp.join("packages/clean-ts/tests")).unwrap();
+    fs::create_dir_all(tmp.join("crates/bad/src")).unwrap();
+    fs::create_dir_all(tmp.join("crates/bad/tests")).unwrap();
+
+    fs::write(
+        tmp.join("crates/clean/Cargo.toml"),
+        "[package]\nname = \"clean\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lints]\nworkspace = true\n[package.metadata.arch]\nrole = \"domain\"\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("crates/clean/src/lib.rs"),
+        "#![no_std]\n//! Module docs.\n/// Public function docs.\npub fn ok() -> u32 { 1 }\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("crates/clean/tests/ok.rs"),
+        "/// covers: REQ-001\nconst FIX: &str = include_str!(\"../fixtures/sample.txt\");\n#[test]\nfn reads_fixture_and_temp() {\n    let _ = FIX;\n    let _ = std::fs::read_to_string(std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"fixtures/sample.txt\"));\n    let dir = std::env::temp_dir();\n    let _ = std::fs::read_to_string(dir.join(\"out.json\"));\n}\n",
+    )
+    .unwrap();
+
+    fs::write(
+        tmp.join("packages/clean-ts/package.json"),
+        r#"{"name":"clean-ts","arch":{"role":"domain"}}"#,
+    )
+    .unwrap();
+    fs::write(tmp.join("packages/clean-ts/tsconfig.json"), "{}").unwrap();
+    fs::write(
+        tmp.join("packages/clean-ts/src/index.ts"),
+        "#!/usr/bin/env node\n/** Public JSDoc. */\nexport const ok = 1;\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("packages/clean-ts/tests/ok.test.ts"),
+        "// covers: REQ-001\nimport { readFileSync } from \"node:fs\";\nimport { readdir } from \"node:fs/promises\";\nimport { join } from \"node:path\";\nexport async function run(stateDir: string) {\n  await readdir(join(stateDir, \"test\"));\n  return readFileSync(join(stateDir, \"state.json\"), \"utf8\");\n}\n",
+    )
+    .unwrap();
+
+    fs::write(
+        tmp.join("crates/bad/Cargo.toml"),
+        "[package]\nname = \"bad\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lints]\nworkspace = true\n[package.metadata.arch]\nrole = \"domain\"\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("crates/bad/src/lib.rs"),
+        "#![no_std]\n// forbidden impl comment\npub fn x() -> u32 { 1 }\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("crates/bad/tests/bad.rs"),
+        "use std::path::PathBuf;\nconst SPEC: &str = include_str!(\"../spec/README.md\");\nfn root() -> PathBuf { PathBuf::from(env!(\"CARGO_MANIFEST_DIR\")) }\n#[test]\nfn reads_repo() {\n    // forbidden test comment\n    let _ = SPEC;\n    let _ = std::fs::read_to_string(root().join(\"src/lib.rs\"));\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .arg("check")
+        .arg(&tmp)
+        .output()
+        .expect("run v0.5.0 lints check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let _ = fs::remove_dir_all(&tmp);
+
+    assert!(!output.status.success());
+    assert!(
+        !stderr.contains("crates/clean") && !stderr.contains("packages/clean-ts"),
+        "false positive on clean units/tests: {stderr}"
+    );
+    assert!(
+        stderr.contains("error[arch::implementation_comment] crates/bad/src/lib.rs:2"),
+        "missing src implementation_comment: {stderr}"
+    );
+    assert!(
+        stderr.contains("error[arch::implementation_comment] crates/bad/tests/bad.rs:6"),
+        "missing test implementation_comment: {stderr}"
+    );
+    assert!(
+        stderr.contains("error[arch::test_reads_repo_files] crates/bad/tests/bad.rs:2"),
+        "missing include_str test_reads_repo_files: {stderr}"
+    );
+    assert!(
+        stderr.contains("error[arch::test_reads_repo_files] crates/bad/tests/bad.rs:8"),
+        "missing anchored read test_reads_repo_files: {stderr}"
+    );
 }

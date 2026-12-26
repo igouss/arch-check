@@ -175,6 +175,8 @@ pub enum FactKind {
     Deprecation,
     AmbientImport,
     AmbientRef,
+    TestReadsRepo,
+    ImplComment,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,4 +259,6 @@ pub struct RepoSnapshot {
     pub confined_rules: Vec<ConfinedRule>,
     pub blood_config: BloodConfig,
     pub lint_config: crate::rules::LintConfig,
+    #[serde(default)]
+    pub test_facts: Vec<SourceFact>,
 }

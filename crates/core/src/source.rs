@@ -18,6 +18,40 @@ pub fn check_sources(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
         check_unit_facts(unit, role, repo, findings);
         check_unit_ambient_config(unit, role, &repo.ambient_authorities, findings);
     }
+
+    for fact in &repo.test_facts {
+        match fact.kind {
+            FactKind::TestReadsRepo => findings.push(Finding {
+                lint: Lint::TestReadsRepoFiles,
+                level: LintLevel::Deny,
+                path: fact.path.clone(),
+                line: Some(fact.line),
+                message: format!(
+                    "Tests must not read committed repo files outside `fixtures/` and temp dirs (`{}`); test observable behavior through the public API.",
+                    fact.detail
+                ),
+            }),
+            FactKind::ImplComment => findings.push(Finding {
+                lint: Lint::ImplementationComment,
+                level: LintLevel::Deny,
+                path: fact.path.clone(),
+                line: Some(fact.line),
+                message: String::from(
+                    "Remove implementation comment; keep code self-documenting (doc comments `///`, `//!`, `/** */` and test `covers:` lines are allowed).",
+                ),
+            }),
+            FactKind::HostImport
+            | FactKind::HostGlobal
+            | FactKind::UnsafeEscape
+            | FactKind::ConsoleOutput
+            | FactKind::AsyncConstruct
+            | FactKind::InlineTest
+            | FactKind::LintSuppression
+            | FactKind::Deprecation
+            | FactKind::AmbientImport
+            | FactKind::AmbientRef => {}
+        }
+    }
 }
 
 fn check_unit_purity_and_surface(unit: &Unit, role: Role, findings: &mut Vec<Finding>) {
@@ -233,6 +267,29 @@ fn check_unit_facts(
                     check_ambient_fact(unit, fact, authorities, findings);
                 }
             }
+            FactKind::TestReadsRepo => {
+                findings.push(Finding {
+                    lint: Lint::TestReadsRepoFiles,
+                    level: LintLevel::Deny,
+                    path: fact.path.clone(),
+                    line: Some(fact.line),
+                    message: format!(
+                        "Tests must not read committed repo files outside `fixtures/` and temp dirs (`{}`); test observable behavior through the public API.",
+                        fact.detail
+                    ),
+                });
+            }
+            FactKind::ImplComment => {
+                findings.push(Finding {
+                    lint: Lint::ImplementationComment,
+                    level: LintLevel::Deny,
+                    path: fact.path.clone(),
+                    line: Some(fact.line),
+                    message: String::from(
+                        "Remove implementation comment; keep code self-documenting (doc comments `///`, `//!`, `/** */` and test `covers:` lines are allowed).",
+                    ),
+                });
+            }
         }
     }
 }
@@ -264,7 +321,9 @@ fn check_ambient_fact(
             | FactKind::AsyncConstruct
             | FactKind::InlineTest
             | FactKind::LintSuppression
-            | FactKind::Deprecation => false,
+            | FactKind::Deprecation
+            | FactKind::TestReadsRepo
+            | FactKind::ImplComment => false,
         };
         if matched {
             findings.push(Finding {

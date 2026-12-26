@@ -143,6 +143,12 @@ fn source_fact_lints_enforce_full_parity_regardless_of_language() {
                 line: 7,
                 detail: String::from("clock.now"),
             },
+            SourceFact {
+                kind: FactKind::ImplComment,
+                path: String::from("src/a"),
+                line: 8,
+                detail: String::from("comment"),
+            },
         ];
 
         let repo = RepoSnapshot {
@@ -151,6 +157,12 @@ fn source_fact_lints_enforce_full_parity_regardless_of_language() {
                 name: String::from("wall-clock"),
                 globals: vec![String::from("clock.now")],
                 ..AmbientAuthority::default()
+            }],
+            test_facts: vec![SourceFact {
+                kind: FactKind::TestReadsRepo,
+                path: String::from("tests/a"),
+                line: 3,
+                detail: String::from("read(\"src/a\")"),
             }],
             ..RepoSnapshot::default()
         };
@@ -165,6 +177,8 @@ fn source_fact_lints_enforce_full_parity_regardless_of_language() {
             Lint::CompatShim,
             Lint::ExcessivePublicApi,
             Lint::UngrantedAmbientAuthority,
+            Lint::TestReadsRepoFiles,
+            Lint::ImplementationComment,
         ] {
             assert!(
                 lints.contains(&expected),
@@ -220,7 +234,6 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
             .any(|f| f.lint == Lint::CompatShim && f.level == LintLevel::Deny)
     );
 
-    // `-D warnings` promotes Warn -> Deny.
     assert!(cfg.apply("warnings", LintLevel::Deny).is_ok());
     let promoted = check_repo(&RepoSnapshot {
         units: vec![unit],
@@ -251,5 +264,5 @@ fn rust_ambient_renderer_excludes_granted_authorities() {
     let granted = render_rust_ambient("clock-adapter", &auths);
     assert!(!granted.contains("std::time::SystemTime::now"));
     assert!(!granted.contains("std::fs::File"));
-    assert_eq!(lint_catalog().len(), 18);
+    assert_eq!(lint_catalog().len(), 20);
 }

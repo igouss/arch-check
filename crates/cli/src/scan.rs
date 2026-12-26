@@ -3,7 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use arch_check_core::ir::{
-    AmbientAuthority, BloodConfig, ConfinedRule, EntryExports, Language, RepoSnapshot, Role, Unit,
+    AmbientAuthority, BloodConfig, ConfinedRule, EntryExports, FactKind, Language, RepoSnapshot,
+    Role, SourceFact, Unit,
 };
 use serde::Deserialize;
 
@@ -246,7 +247,6 @@ fn load_lint_config(root: &Path) -> arch_check_core::LintConfig {
     let Ok(parsed) = toml::from_str::<ArchTomlFile>(&content) else {
         return cfg;
     };
-    // Apply from broadest (`all`) -> groups -> individual lints so specific settings win.
     let mut groups = Vec::new();
     let mut singles = Vec::new();
     for (target, raw_level) in &parsed.lints {
@@ -282,15 +282,35 @@ pub fn scan_repo(root: &Path) -> RepoSnapshot {
     };
 
     let mut discovered_dirs: BTreeSet<String> = BTreeSet::new();
+    let mut scanned_unit_files: BTreeSet<String> = BTreeSet::new();
 
-    scan_rust_crates(root, &external_extractors, &mut snapshot.units, &mut discovered_dirs);
-    scan_ts_packages(root, &external_extractors, &mut snapshot.units, &mut discovered_dirs);
+    scan_rust_crates(
+        root,
+        &external_extractors,
+        &mut snapshot.units,
+        &mut discovered_dirs,
+        &mut scanned_unit_files,
+    );
+    scan_ts_packages(
+        root,
+        &external_extractors,
+        &mut snapshot.units,
+        &mut discovered_dirs,
+        &mut scanned_unit_files,
+    );
     scan_arch_toml_and_blood(
         root,
         &external_extractors,
         &mut snapshot.units,
         &mut snapshot.blood_config,
         &mut discovered_dirs,
+        &mut scanned_unit_files,
+    );
+    scan_test_files(
+        root,
+        &external_extractors,
+        &scanned_unit_files,
+        &mut snapshot.test_facts,
     );
 
     snapshot
@@ -371,6 +391,7 @@ fn scan_rust_crates(
     external_extractors: &[ExternalExtractor],
     units: &mut Vec<Unit>,
     discovered_dirs: &mut BTreeSet<String>,
+    scanned_unit_files: &mut BTreeSet<String>,
 ) {
     let manifests = collect_rust_manifests(root);
     if manifests.is_empty() {
@@ -418,9 +439,11 @@ fn scan_rust_crates(
         let mut src_test_files = Vec::new();
         let mut has_no_std = None;
         let mut has_extern_std = false;
+        let unit_is_test = role.is_some_and(Role::is_testing);
 
         for rs in rs_files {
             let rel = rel_posix(root, &rs);
+            scanned_unit_files.insert(rel.clone());
             if let Some(fname) = rs.file_name().and_then(|n| n.to_str())
                 && (fname.ends_with("_test.rs") || fname.ends_with("_tests.rs") || fname == "tests.rs")
             {
@@ -430,8 +453,14 @@ fn scan_rust_crates(
                 continue;
             };
             let is_lib = rs == lib_rs;
-            let analysis =
-                extract::analyze_source(&Language::Rust, &rel, &src, is_lib, external_extractors);
+            let analysis = extract::analyze_source(
+                &Language::Rust,
+                &rel,
+                &src,
+                is_lib,
+                unit_is_test,
+                external_extractors,
+            );
             if is_lib {
                 has_no_std = Some(analysis.has_no_std);
                 has_extern_std = analysis.has_extern_std;
@@ -506,6 +535,7 @@ fn scan_ts_packages(
     external_extractors: &[ExternalExtractor],
     units: &mut Vec<Unit>,
     discovered_dirs: &mut BTreeSet<String>,
+    scanned_unit_files: &mut BTreeSet<String>,
 ) {
     let packages_dir = root.join("packages");
     if !packages_dir.is_dir() {
@@ -554,9 +584,11 @@ fn scan_ts_packages(
         let mut facts = Vec::new();
         let mut entry_exports = Vec::new();
         let mut src_test_files = Vec::new();
+        let unit_is_test = role.is_some_and(Role::is_testing);
 
         for file in src_files {
             let rel = rel_posix(root, &file);
+            scanned_unit_files.insert(rel.clone());
             if is_ts_test_file(&file) {
                 src_test_files.push(rel.clone());
             }
@@ -569,6 +601,7 @@ fn scan_ts_packages(
                 &rel,
                 &src,
                 is_entry,
+                unit_is_test || is_ts_test_file(&file),
                 external_extractors,
             );
             if is_entry {
@@ -659,6 +692,7 @@ fn scan_arch_toml_and_blood(
     units: &mut Vec<Unit>,
     blood_config: &mut BloodConfig,
     discovered_dirs: &mut BTreeSet<String>,
+    scanned_unit_files: &mut BTreeSet<String>,
 ) {
     let workspace_blood = root.join("workspace.blood");
     let arch_toml_path = root.join("foundations/arch.toml");
@@ -736,6 +770,7 @@ fn scan_arch_toml_and_blood(
             let mut has_no_std = None;
             let mut has_extern_std = false;
             let unit_idx = units.len();
+            let unit_is_test = role.is_some_and(Role::is_testing);
 
             if is_tier0_file_unit {
                 let entry_set: BTreeSet<String> = spec.entry.iter().cloned().collect();
@@ -753,6 +788,7 @@ fn scan_arch_toml_and_blood(
                     }
                     for f in target_files {
                         let rel = rel_posix(root, &f);
+                        scanned_unit_files.insert(rel.clone());
                         tier0_file_to_unit.insert(rel.clone(), spec.name.clone());
                         let Ok(src) = fs::read_to_string(&f) else {
                             continue;
@@ -765,6 +801,7 @@ fn scan_arch_toml_and_blood(
                             &rel,
                             &src,
                             is_entry,
+                            unit_is_test,
                             external_extractors,
                         );
                         if !analysis.local_imports.is_empty() {
@@ -789,6 +826,7 @@ fn scan_arch_toml_and_blood(
                 );
                 for f in src_files {
                     let rel = rel_posix(root, &f);
+                    scanned_unit_files.insert(rel.clone());
                     if let Some(fname) = f.file_name().and_then(|n| n.to_str())
                         && (fname.ends_with("_tests.blood")
                             || fname.ends_with("_spec.blood")
@@ -811,6 +849,7 @@ fn scan_arch_toml_and_blood(
                         &rel,
                         &src,
                         is_entry,
+                        unit_is_test,
                         external_extractors,
                     );
                     if language == Language::Rust && is_entry {
@@ -859,7 +898,6 @@ fn scan_arch_toml_and_blood(
         }
     }
 
-    // Resolve relative/local imports between Tier-0 file units so `forbidden_workspace_dep` enforces role boundaries.
     for (unit_idx, from_rel, imports) in tier0_imports {
         let from_unit_name = units[unit_idx].name.clone();
         for imp in imports {
@@ -872,7 +910,6 @@ fn scan_arch_toml_and_blood(
         }
     }
 
-    // Any Blood workspace member missing from foundations/arch.toml triggers `missing_unit_metadata`.
     if let Ok(ws_text) = fs::read_to_string(&workspace_blood) {
         for member in parse_workspace_members(&ws_text) {
             let norm = member.trim_matches('/').to_owned();
@@ -959,7 +996,6 @@ fn resolve_tier0_import(
         if let Some(unit) = file_to_unit.get(&norm) {
             return Some(unit.clone());
         }
-        // Handle TypeScript ESM imports written with `.js` / `.mjs` pointing at `.ts` / `.tsx` / `.mts`
         if let Some(stem) = norm
             .strip_suffix(".js")
             .or_else(|| norm.strip_suffix(".mjs"))
@@ -1019,4 +1055,91 @@ fn resolve_tier0_import(
     }
 
     None
+}
+
+fn is_test_source_path(rel: &str, external_extractors: &[ExternalExtractor]) -> bool {
+    if rel.split('/').any(|seg| seg == "fixtures") {
+        return false;
+    }
+    let path = Path::new(rel);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let is_known_lang = matches!(
+        ext,
+        "rs" | "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "blood"
+    ) || external_extractors
+        .iter()
+        .any(|e| e.extensions.iter().any(|x| x == ext));
+    if !is_known_lang {
+        return false;
+    }
+    let in_test_dir = rel.starts_with("tests/")
+        || rel.starts_with("test/")
+        || rel.contains("/tests/")
+        || rel.contains("/test/");
+    if in_test_dir {
+        return true;
+    }
+    let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    fname.contains(".test.")
+        || fname.contains(".spec.")
+        || fname.ends_with("_test.rs")
+        || fname.ends_with("_tests.rs")
+        || fname.ends_with("_tests.blood")
+        || fname.ends_with("_spec.blood")
+}
+
+fn language_for_file(path: &Path, external_extractors: &[ExternalExtractor]) -> Option<Language> {
+    let ext = path.extension().and_then(|e| e.to_str())?;
+    match ext {
+        "rs" => Some(Language::Rust),
+        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Language::TypeScript),
+        "blood" => Some(Language::Blood),
+        other => external_extractors
+            .iter()
+            .find(|e| e.extensions.iter().any(|x| x == other))
+            .map(|e| Language::Custom(e.language.clone())),
+    }
+}
+
+fn scan_test_files(
+    root: &Path,
+    external_extractors: &[ExternalExtractor],
+    scanned_unit_files: &BTreeSet<String>,
+    facts_out: &mut Vec<SourceFact>,
+) {
+    let mut files = Vec::new();
+    collect_files(
+        root,
+        &|p| {
+            let rel = rel_posix(root, p);
+            is_test_source_path(&rel, external_extractors)
+        },
+        &mut files,
+    );
+
+    for path in files {
+        let rel = rel_posix(root, &path);
+        if scanned_unit_files.contains(&rel) {
+            continue;
+        }
+        let Some(language) = language_for_file(&path, external_extractors) else {
+            continue;
+        };
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let analysis = extract::analyze_source(
+            &language,
+            &rel,
+            &content,
+            false,
+            true,
+            external_extractors,
+        );
+        for fact in analysis.facts {
+            if matches!(fact.kind, FactKind::TestReadsRepo | FactKind::ImplComment) {
+                facts_out.push(fact);
+            }
+        }
+    }
 }

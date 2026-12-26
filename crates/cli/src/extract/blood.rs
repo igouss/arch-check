@@ -1,7 +1,7 @@
 use arch_check_core::ir::{FactKind, SourceFact};
 use tree_sitter::{Node, Parser};
 
-use super::FileAnalysis;
+use super::{FileAnalysis, is_allowed_test_read_path, is_covers_comment, is_source_dir_literal};
 
 #[derive(Debug, Default)]
 pub struct BloodPackageManifest {
@@ -131,7 +131,7 @@ pub fn parse_workspace_members(content: &str) -> Vec<String> {
     Vec::new()
 }
 
-pub fn analyze(rel_path: &str, content: &str, is_entry: bool) -> FileAnalysis {
+pub fn analyze(rel_path: &str, content: &str, is_entry: bool, is_test: bool) -> FileAnalysis {
     let mut out = FileAnalysis::default();
     let Some(tree) = parse_tree(content) else {
         return out;
@@ -143,7 +143,7 @@ pub fn analyze(rel_path: &str, content: &str, is_entry: bool) -> FileAnalysis {
         out.export_count = count_public_exports(root, src);
     }
 
-    visit(root, src, rel_path, &mut out);
+    visit(root, src, rel_path, is_test, &mut out);
     out
 }
 
@@ -189,19 +189,101 @@ fn compact_dotted(raw: &str) -> String {
     raw.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
+fn collect_blood_strings(node: Node<'_>, src: &[u8], out: &mut Vec<String>) {
+    if matches!(node.kind(), "string" | "raw_string" | "block_string") {
+        let val = strip_quotes(node_text(node, src));
+        if !val.is_empty() {
+            out.push(val.to_owned());
+        }
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_blood_strings(child, src, out);
+    }
+}
+
+fn check_blood_test_read_call(
+    node: Node<'_>,
+    src: &[u8],
+    rel_path: &str,
+    out: &mut FileAnalysis,
+) {
+    let Some(callee_node) = node.named_child(0) else {
+        return;
+    };
+    let callee = compact_dotted(node_text(callee_node, src));
+    let leaf = callee.rsplit('.').next().unwrap_or(callee.as_str());
+
+    let is_include = matches!(leaf, "include_str" | "include_bytes");
+    let is_content_read = matches!(leaf, "read_to_string" | "read_file")
+        || callee.ends_with("Fs.read")
+        || callee.ends_with("Fs.open");
+    let is_dir_read = leaf == "read_dir";
+
+    if !is_include && !is_content_read && !is_dir_read {
+        return;
+    }
+
+    let mut lits = Vec::new();
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor).skip(1) {
+        collect_blood_strings(child, src, &mut lits);
+    }
+    if !lits.is_empty() && lits.iter().all(|s| is_allowed_test_read_path(s)) {
+        return;
+    }
+
+    if is_include {
+        let target = lits.first().cloned().unwrap_or_default();
+        out.facts.push(SourceFact {
+            kind: FactKind::TestReadsRepo,
+            path: rel_path.to_owned(),
+            line: line_of(node),
+            detail: format!("{callee}(\"{target}\")"),
+        });
+    } else if is_content_read {
+        if let Some(target) = lits.first() {
+            out.facts.push(SourceFact {
+                kind: FactKind::TestReadsRepo,
+                path: rel_path.to_owned(),
+                line: line_of(node),
+                detail: format!("{callee}(\"{target}\")"),
+            });
+        }
+    } else if is_dir_read && lits.iter().any(|s| is_source_dir_literal(s)) {
+        let target = lits.first().cloned().unwrap_or_default();
+        out.facts.push(SourceFact {
+            kind: FactKind::TestReadsRepo,
+            path: rel_path.to_owned(),
+            line: line_of(node),
+            detail: format!("{callee}(\"{target}\")"),
+        });
+    }
+}
+
+fn visit(node: Node<'_>, src: &[u8], rel_path: &str, is_test: bool, out: &mut FileAnalysis) {
     match node.kind() {
         "string" | "raw_string" | "block_string" | "bytes_string" | "c_string" | "char" => return,
         "line_comment" | "doc_comment" => {
             let text = node_text(node, src);
+            let line = line_of(node);
             if text.contains("@deprecated")
                 || text.to_ascii_lowercase().contains("todo(compat)")
             {
                 out.facts.push(SourceFact {
                     kind: FactKind::Deprecation,
                     path: rel_path.to_owned(),
-                    line: line_of(node),
+                    line,
                     detail: String::from("@deprecated"),
+                });
+            }
+            if node.kind() == "line_comment" && !(is_test && is_covers_comment(text)) {
+                out.facts.push(SourceFact {
+                    kind: FactKind::ImplComment,
+                    path: rel_path.to_owned(),
+                    line,
+                    detail: String::from("comment"),
                 });
             }
             return;
@@ -243,6 +325,11 @@ fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
                 line: line_of(node),
                 detail: String::from("test/prop item"),
             });
+        }
+        "call_expr" | "generic_call_expr" => {
+            if is_test {
+                check_blood_test_read_call(node, src, rel_path, out);
+            }
         }
         "needs_clause" => {
             out.facts.push(SourceFact {
@@ -315,6 +402,6 @@ fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        visit(child, src, rel_path, out);
+        visit(child, src, rel_path, is_test, out);
     }
 }

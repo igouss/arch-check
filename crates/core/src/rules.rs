@@ -117,6 +117,8 @@ pub enum Lint {
     CrossQuantumSyncCall,
     UngrantedAmbientAuthority,
     MissingNegativeFixture,
+    TestReadsRepoFiles,
+    ImplementationComment,
 }
 
 impl Lint {
@@ -141,6 +143,8 @@ impl Lint {
             Self::CrossQuantumSyncCall => "cross_quantum_sync_call",
             Self::UngrantedAmbientAuthority => "ungranted_ambient_authority",
             Self::MissingNegativeFixture => "missing_negative_fixture",
+            Self::TestReadsRepoFiles => "test_reads_repo_files",
+            Self::ImplementationComment => "implementation_comment",
         }
     }
 
@@ -149,10 +153,13 @@ impl Lint {
         match self {
             Self::ImpureCore | Self::ConsoleOutputInCore | Self::AsyncInDomain => LintGroup::Purity,
             Self::UnsafeEscape => LintGroup::Safety,
-            Self::MissingUnitMetadata | Self::InlineCoreTests => LintGroup::Structure,
-            Self::SilentLintSuppression | Self::CompatShim | Self::MissingNegativeFixture => {
-                LintGroup::Hygiene
+            Self::MissingUnitMetadata | Self::InlineCoreTests | Self::TestReadsRepoFiles => {
+                LintGroup::Structure
             }
+            Self::SilentLintSuppression
+            | Self::CompatShim
+            | Self::MissingNegativeFixture
+            | Self::ImplementationComment => LintGroup::Hygiene,
             Self::ExcessivePublicApi
             | Self::MissingAdapterMetadata
             | Self::CrossQuantumSyncCall => LintGroup::Boundaries,
@@ -187,6 +194,8 @@ impl Lint {
             "cross_quantum_sync_call" => Some(Self::CrossQuantumSyncCall),
             "ungranted_ambient_authority" => Some(Self::UngrantedAmbientAuthority),
             "missing_negative_fixture" => Some(Self::MissingNegativeFixture),
+            "test_reads_repo_files" => Some(Self::TestReadsRepoFiles),
+            "implementation_comment" => Some(Self::ImplementationComment),
             _ => None,
         }
     }
@@ -333,7 +342,7 @@ impl fmt::Display for Finding {
     }
 }
 
-const CATALOG: [LintInfo; 18] = [
+const CATALOG: [LintInfo; 20] = [
     LintInfo {
         lint: Lint::ImpureCore,
         group: LintGroup::Purity,
@@ -550,6 +559,30 @@ const CATALOG: [LintInfo; 18] = [
         blood: Enforcement::Universal,
         generic: Enforcement::Universal,
     },
+    LintInfo {
+        lint: Lint::TestReadsRepoFiles,
+        group: LintGroup::Structure,
+        default_level: LintLevel::Deny,
+        summary: "Tests never read committed repo files outside `fixtures/` and temp dirs",
+        why: "Tests that read source code, manifests, or docs couple verification to file layout and implementation details instead of observable behavior.",
+        how_to_fix: "Test behavior through the public API using in-memory inputs, `fixtures/`, or temp directories; move structural checks into `arch-check`.",
+        rust: Enforcement::Ast,
+        typescript: Enforcement::Ast,
+        blood: Enforcement::Ast,
+        generic: Enforcement::Plugin,
+    },
+    LintInfo {
+        lint: Lint::ImplementationComment,
+        group: LintGroup::Hygiene,
+        default_level: LintLevel::Deny,
+        summary: "No implementation comments (`//`, `/* */`) in `src/` or `tests/`; keep doc comments (`///`, `//!`, `/** */`) and `covers:` annotations",
+        why: "Inline implementation comments drift from code and obscure intent that should be expressed directly through clear naming, types, and structure.",
+        how_to_fix: "Delete the implementation comment (or extract a well-named helper/type); public doc comments (`///`, `//!`, `/** */`) and test `covers:` lines remain allowed.",
+        rust: Enforcement::Ast,
+        typescript: Enforcement::Ast,
+        blood: Enforcement::Ast,
+        generic: Enforcement::Plugin,
+    },
 ];
 
 #[must_use]
@@ -578,5 +611,7 @@ pub const fn lint_info(lint: Lint) -> &'static LintInfo {
         Lint::CrossQuantumSyncCall => &CATALOG[15],
         Lint::UngrantedAmbientAuthority => &CATALOG[16],
         Lint::MissingNegativeFixture => &CATALOG[17],
+        Lint::TestReadsRepoFiles => &CATALOG[18],
+        Lint::ImplementationComment => &CATALOG[19],
     }
 }

@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
+
 use arch_check_core::ir::{FactKind, SourceFact};
 use tree_sitter::{Node, Parser};
 
-use super::FileAnalysis;
+use super::{FileAnalysis, is_allowed_test_read_path, is_covers_comment};
 
 const HOST_IMPORT_PREFIXES: &[&str] = &[
     "std::fs",
@@ -18,7 +20,7 @@ const HOST_IMPORT_PREFIXES: &[&str] = &[
 
 const CONSOLE_MACROS: &[&str] = &["println", "eprintln", "print", "eprint", "dbg"];
 
-pub fn analyze(rel_path: &str, content: &str, is_entry: bool) -> FileAnalysis {
+pub fn analyze(rel_path: &str, content: &str, is_entry: bool, is_test: bool) -> FileAnalysis {
     let mut analysis = FileAnalysis::default();
     let mut parser = Parser::new();
     if parser
@@ -37,7 +39,13 @@ pub fn analyze(rel_path: &str, content: &str, is_entry: bool) -> FileAnalysis {
         analysis.export_count = count_public_exports(root, src);
     }
 
-    visit(root, src, rel_path, &mut analysis);
+    let repo_anchors = if is_test {
+        collect_repo_anchors(root, src)
+    } else {
+        BTreeSet::new()
+    };
+
+    visit(root, src, rel_path, is_test, &repo_anchors, &mut analysis);
     analysis
 }
 
@@ -47,6 +55,268 @@ fn node_text<'a>(node: Node<'_>, src: &'a [u8]) -> &'a str {
 
 fn line_of(node: Node<'_>) -> usize {
     node.start_position().row + 1
+}
+
+fn is_rust_doc_comment(kind: &str, raw: &str) -> bool {
+    let trimmed = raw.trim();
+    match kind {
+        "line_comment" => {
+            (trimmed.starts_with("///") && !trimmed.starts_with("////"))
+                || trimmed.starts_with("//!")
+        }
+        "block_comment" => {
+            (trimmed.starts_with("/**") && !trimmed.starts_with("/***") && trimmed != "/**/")
+                || trimmed.starts_with("/*!")
+        }
+        _ => false,
+    }
+}
+
+fn unquote_rust_string(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('r') {
+        let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+        let body = &rest[hashes..];
+        if let Some(inner) = body.strip_prefix('"') {
+            let suffix = format!("\"{}", "#".repeat(hashes));
+            if let Some(stripped) = inner.strip_suffix(&suffix) {
+                return stripped.to_owned();
+            }
+        }
+    }
+    trimmed.trim_matches('"').to_owned()
+}
+
+fn collect_string_literals(node: Node<'_>, src: &[u8], out: &mut Vec<String>) {
+    match node.kind() {
+        "string_literal" | "raw_string_literal" => {
+            out.push(unquote_rust_string(node_text(node, src)));
+            return;
+        }
+        _ => {}
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_string_literals(child, src, out);
+    }
+}
+
+fn subtree_has_rust_repo_anchor(node: Node<'_>, src: &[u8]) -> bool {
+    match node.kind() {
+        "macro_invocation" => {
+            if let Some(mac) = node.child_by_field_name("macro") {
+                let name = compact_path(node_text(mac, src));
+                let leaf = name.rsplit("::").next().unwrap_or(name.as_str());
+                if leaf == "file" {
+                    return true;
+                }
+                if matches!(leaf, "env" | "option_env") {
+                    let mut lits = Vec::new();
+                    collect_string_literals(node, src, &mut lits);
+                    if lits
+                        .iter()
+                        .any(|s| s == "CARGO_MANIFEST_DIR" || s == "CARGO_WORKSPACE_DIR")
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        "call_expression" => {
+            if let Some(func) = node.child_by_field_name("function") {
+                let raw = compact_path(node_text(func, src));
+                if raw == "current_dir" || raw.ends_with("::current_dir") {
+                    return true;
+                }
+            }
+        }
+        "string_literal" | "raw_string_literal" | "line_comment" | "block_comment" => {
+            return false;
+        }
+        _ => {}
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if subtree_has_rust_repo_anchor(child, src) {
+            return true;
+        }
+    }
+    false
+}
+
+fn subtree_references_ident(node: Node<'_>, src: &[u8], targets: &BTreeSet<String>) -> bool {
+    if targets.is_empty() {
+        return false;
+    }
+    match node.kind() {
+        "identifier" => return targets.contains(node_text(node, src)),
+        "string_literal" | "raw_string_literal" | "line_comment" | "block_comment" => {
+            return false;
+        }
+        _ => {}
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if subtree_references_ident(child, src, targets) {
+            return true;
+        }
+    }
+    false
+}
+
+fn collect_repo_anchors(root: Node<'_>, src: &[u8]) -> BTreeSet<String> {
+    let mut anchors = BTreeSet::new();
+    fn walk(node: Node<'_>, src: &[u8], out: &mut BTreeSet<String>) {
+        match node.kind() {
+            "function_item" => {
+                if let (Some(name), Some(body)) = (
+                    node.child_by_field_name("name"),
+                    node.child_by_field_name("body"),
+                ) && subtree_has_rust_repo_anchor(body, src)
+                {
+                    let mut lits = Vec::new();
+                    collect_string_literals(body, src, &mut lits);
+                    if !lits.iter().any(|s| is_allowed_test_read_path(s)) {
+                        out.insert(node_text(name, src).to_owned());
+                    }
+                }
+            }
+            "let_declaration" => {
+                if let (Some(pat), Some(val)) = (
+                    node.child_by_field_name("pattern"),
+                    node.child_by_field_name("value"),
+                ) && pat.kind() == "identifier"
+                    && subtree_has_rust_repo_anchor(val, src)
+                {
+                    let mut lits = Vec::new();
+                    collect_string_literals(val, src, &mut lits);
+                    if !lits.iter().any(|s| is_allowed_test_read_path(s)) {
+                        out.insert(node_text(pat, src).to_owned());
+                    }
+                }
+            }
+            "const_item" | "static_item" => {
+                if let (Some(name), Some(val)) = (
+                    node.child_by_field_name("name"),
+                    node.child_by_field_name("value"),
+                ) && subtree_has_rust_repo_anchor(val, src)
+                {
+                    let mut lits = Vec::new();
+                    collect_string_literals(val, src, &mut lits);
+                    if !lits.iter().any(|s| is_allowed_test_read_path(s)) {
+                        out.insert(node_text(name, src).to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            walk(child, src, out);
+        }
+    }
+    walk(root, src, &mut anchors);
+    anchors
+}
+
+fn direct_path_literal(node: Node<'_>, src: &[u8]) -> Option<String> {
+    match node.kind() {
+        "string_literal" | "raw_string_literal" => Some(unquote_rust_string(node_text(node, src))),
+        "reference_expression" => node
+            .child_by_field_name("value")
+            .and_then(|v| direct_path_literal(v, src)),
+        "parenthesized_expression" => node
+            .named_child(0)
+            .and_then(|v| direct_path_literal(v, src)),
+        "call_expression" => {
+            let func = node.child_by_field_name("function")?;
+            let raw = compact_path(node_text(func, src));
+            if raw.ends_with("Path::new") || raw.ends_with("PathBuf::from") {
+                let args = node.child_by_field_name("arguments")?;
+                let first = args.named_child(0)?;
+                direct_path_literal(first, src)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn check_rust_test_read_call(
+    node: Node<'_>,
+    src: &[u8],
+    rel_path: &str,
+    repo_anchors: &BTreeSet<String>,
+    out: &mut FileAnalysis,
+) {
+    let Some(func) = node.child_by_field_name("function") else {
+        return;
+    };
+    let func_kind = func.kind();
+    let callee = compact_path(node_text(func, src));
+
+    let is_content_read = match func_kind {
+        "scoped_identifier" => {
+            callee.ends_with("fs::read_to_string")
+                || callee.ends_with("fs::read")
+                || callee.ends_with("File::open")
+        }
+        "identifier" => callee == "read_to_string",
+        "field_expression" => {
+            callee.ends_with(".open") && callee.contains("OpenOptions")
+        }
+        _ => false,
+    };
+    let is_dir_read = match func_kind {
+        "scoped_identifier" => callee.ends_with("fs::read_dir"),
+        "identifier" => callee == "read_dir",
+        _ => false,
+    };
+
+    if !is_content_read && !is_dir_read {
+        return;
+    }
+    let Some(args) = node.child_by_field_name("arguments") else {
+        return;
+    };
+    let Some(first_arg) = args.named_child(0) else {
+        return;
+    };
+
+    let mut lits = Vec::new();
+    collect_string_literals(first_arg, src, &mut lits);
+    if lits.iter().any(|s| is_allowed_test_read_path(s)) {
+        return;
+    }
+
+    let anchored = subtree_has_rust_repo_anchor(first_arg, src)
+        || subtree_references_ident(first_arg, src, repo_anchors);
+    let direct_lit = direct_path_literal(first_arg, src);
+
+    if is_content_read {
+        if anchored || direct_lit.is_some() {
+            let detail = direct_lit
+                .map(|p| format!("{callee}(\"{p}\")"))
+                .unwrap_or(callee);
+            out.facts.push(SourceFact {
+                kind: FactKind::TestReadsRepo,
+                path: rel_path.to_owned(),
+                line: line_of(node),
+                detail,
+            });
+        }
+    } else if is_dir_read && (anchored || direct_lit.is_some()) {
+        let detail = direct_lit
+            .map(|p| format!("{callee}(\"{p}\")"))
+            .unwrap_or(callee);
+        out.facts.push(SourceFact {
+            kind: FactKind::TestReadsRepo,
+            path: rel_path.to_owned(),
+            line: line_of(node),
+            detail,
+        });
+    }
 }
 
 fn has_strict_pub_visibility(node: Node<'_>, src: &[u8]) -> bool {
@@ -219,7 +489,14 @@ fn is_cfg_test_attr(compact: &str) -> bool {
         .any(|tok| tok == "test")
 }
 
-fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
+fn visit(
+    node: Node<'_>,
+    src: &[u8],
+    rel_path: &str,
+    is_test: bool,
+    repo_anchors: &BTreeSet<String>,
+    out: &mut FileAnalysis,
+) {
     match node.kind() {
         "inner_attribute_item" | "attribute_item" => {
             let text = node_text(node, src);
@@ -350,6 +627,11 @@ fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
                 detail: String::from(".await"),
             });
         }
+        "call_expression" => {
+            if is_test {
+                check_rust_test_read_call(node, src, rel_path, repo_anchors, out);
+            }
+        }
         "macro_invocation" => {
             if let Some(mac) = node.child_by_field_name("macro") {
                 let raw = compact_path(node_text(mac, src));
@@ -361,6 +643,21 @@ fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
                         line: line_of(node),
                         detail: format!("{raw}!"),
                     });
+                }
+                if is_test && matches!(leaf, "include_str" | "include_bytes") {
+                    let mut lits = Vec::new();
+                    collect_string_literals(node, src, &mut lits);
+                    let allowed = !lits.is_empty()
+                        && lits.iter().all(|s| is_allowed_test_read_path(s));
+                    if !allowed {
+                        let target = lits.first().cloned().unwrap_or_default();
+                        out.facts.push(SourceFact {
+                            kind: FactKind::TestReadsRepo,
+                            path: rel_path.to_owned(),
+                            line: line_of(node),
+                            detail: format!("{raw}!(\"{target}\")"),
+                        });
+                    }
                 }
             }
         }
@@ -391,13 +688,23 @@ fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
             }
         }
         "line_comment" | "block_comment" => {
-            let lower = node_text(node, src).to_ascii_lowercase();
+            let raw = node_text(node, src);
+            let lower = raw.to_ascii_lowercase();
+            let line = line_of(node);
             if lower.contains("todo(compat)") {
                 out.facts.push(SourceFact {
                     kind: FactKind::Deprecation,
                     path: rel_path.to_owned(),
-                    line: line_of(node),
+                    line,
                     detail: String::from("TODO(compat)"),
+                });
+            }
+            if !is_rust_doc_comment(node.kind(), raw) && !(is_test && is_covers_comment(raw)) {
+                out.facts.push(SourceFact {
+                    kind: FactKind::ImplComment,
+                    path: rel_path.to_owned(),
+                    line,
+                    detail: String::from("comment"),
                 });
             }
             return;
@@ -408,6 +715,6 @@ fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        visit(child, src, rel_path, out);
+        visit(child, src, rel_path, is_test, repo_anchors, out);
     }
 }

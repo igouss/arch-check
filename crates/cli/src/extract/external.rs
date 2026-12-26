@@ -19,6 +19,7 @@ struct ExtractorInput<'a> {
     path: &'a str,
     content: &'a str,
     is_entry: bool,
+    is_test: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -34,6 +35,7 @@ pub fn run_extractor(
     rel_path: &str,
     content: &str,
     is_entry: bool,
+    is_test: bool,
 ) -> FileAnalysis {
     let Some((program, args)) = extractor.command.split_first() else {
         return FileAnalysis::default();
@@ -42,6 +44,7 @@ pub fn run_extractor(
         path: rel_path,
         content,
         is_entry,
+        is_test,
     }) else {
         return FileAnalysis::default();
     };
