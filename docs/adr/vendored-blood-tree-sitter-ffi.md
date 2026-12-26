@@ -1,4 +1,4 @@
-# D2: Vendored Official Anomaly Blood Tree-sitter FFI Adapter
+# Vendored Official Anomaly Blood Tree-sitter FFI Adapter
 
 - **Status:** Proposed
 - **Date:** 2026-12-26
@@ -6,7 +6,7 @@
 
 ## Decision
 
-Confine the Blood Tree-sitter C ABI binding inside a dedicated driven adapter crate (`crates/tree-sitter-blood`, `ffi_adr = "D2"`) while keeping `unsafe_code` forbidden in `crates/core` and denied workspace-wide.
+Confine the Blood Tree-sitter C ABI binding inside a dedicated driven adapter crate (`crates/tree-sitter-blood`, `ffi_adr = "vendored-blood-tree-sitter-ffi"`) while keeping `unsafe_code` forbidden in `crates/core` and denied workspace-wide.
 
 ## Revisit When
 

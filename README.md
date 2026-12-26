@@ -14,4 +14,4 @@ arch-check fixtures <dir>
 
 - **Clippy-style lint levels:** Every lint belongs to a group (`purity`, `safety`, `structure`, `hygiene`, `boundaries`, `dependencies`, `authority`) and defaults to `deny`. Override per-project in `foundations/arch.toml` (`[lints]`) or per-invocation via `-D` / `-W` / `-A` (including `all`, group names, and `-D warnings`).
 - **Tier-0 & arbitrary languages:** Declare unit roles (or file-level splits) in `foundations/arch.toml`; register external extractors in `foundations/extractors.toml`.
-- **Architecture & ADRs:** See [ARCHITECTURE.md](ARCHITECTURE.md), [D1](docs/adr/D1-polyglot-three-layer-engine.md), and [D2](docs/adr/D2-vendored-blood-tree-sitter-ffi.md).
+- **Architecture & ADRs:** See [ARCHITECTURE.md](ARCHITECTURE.md), [`adr:polyglot-three-layer-engine`](docs/adr/polyglot-three-layer-engine.md), and [`adr:vendored-blood-tree-sitter-ffi`](docs/adr/vendored-blood-tree-sitter-ffi.md).

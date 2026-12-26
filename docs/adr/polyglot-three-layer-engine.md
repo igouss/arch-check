@@ -1,4 +1,4 @@
-# D1: Polyglot Three-Layer Fitness Engine
+# Polyglot Three-Layer Fitness Engine
 
 - **Status:** Proposed
 - **Date:** 2026-12-26
@@ -15,7 +15,7 @@ Split `arch-check` into three layers with project-agnostic, Clippy-style lint na
 ## Revisit When
 
 - A language requires whole-program type resolution for a lint that neither Tree-sitter nor its native compiler can enforce.
-- Anomaly publishes an official `tree-sitter-blood` crate on crates.io — replace `crates/tree-sitter-blood` per [D2](D2-vendored-blood-tree-sitter-ffi.md).
+- Anomaly publishes an official `tree-sitter-blood` crate on crates.io — replace `crates/tree-sitter-blood` per [`adr:vendored-blood-tree-sitter-ffi`](vendored-blood-tree-sitter-ffi.md).
 
 ## Trade-offs
 

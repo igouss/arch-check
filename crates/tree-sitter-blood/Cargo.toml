@@ -10,7 +10,7 @@ workspace = true
 [package.metadata.arch]
 role = "adapter-driven"
 port = "arch-check::BloodGrammar"
-ffi_adr = "D2"
+ffi_adr = "vendored-blood-tree-sitter-ffi"
 
 [dependencies]
 tree-sitter-language = "0.1"
