@@ -20,9 +20,6 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             asset: arch-check-linux-aarch64.tar.gz
-          - os: macos-14
-            target: aarch64-apple-darwin
-            asset: arch-check-darwin-aarch64.tar.gz
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

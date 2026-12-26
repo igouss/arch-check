@@ -8,6 +8,7 @@ use arch_check_core::ir::{Language, SourceFact};
 #[derive(Debug, Default)]
 pub struct FileAnalysis {
     pub facts: Vec<SourceFact>,
+    pub local_imports: Vec<String>,
     pub export_count: usize,
     pub has_no_std: bool,
     pub has_extern_std: bool,

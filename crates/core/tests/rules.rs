@@ -187,7 +187,7 @@ fn universal_doc_rules_validate_adrs_links_and_specs() {
             MarkdownDoc {
                 path: String::from("docs/adr/D1-ok.md"),
                 content: String::from(
-                    "# D1: Ok\n\n- **Status:** Accepted\n\n## Decision\nUse X.\n\n## Revisit When\n- Y happens.\n\n## Trade-offs\n\n| A | B |\n| :--- | :--- |\n| 1 | 2 |\n",
+                    "# D1: Ok\n\n- **Status:** Accepted\n- **Date:** 2026-12-26\n\n## Decision\nUse X.\n\n## Revisit When\n- Y happens.\n\n## Trade-offs\n\n| A | B |\n| :--- | :--- |\n| 1 | 2 |\n",
                 ),
                 is_adr: true,
                 is_spec_readme: false,

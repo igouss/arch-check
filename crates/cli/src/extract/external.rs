@@ -66,6 +66,7 @@ pub fn run_extractor(
     let parsed: ExtractorOutput = serde_json::from_slice(&output.stdout).unwrap_or_default();
     FileAnalysis {
         facts: parsed.facts,
+        local_imports: Vec::new(),
         export_count: parsed.export_count,
         has_no_std: false,
         has_extern_std: false,

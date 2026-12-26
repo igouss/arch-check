@@ -258,6 +258,9 @@ fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
                 collect_use_paths(arg, src, "", &mut paths);
                 let line = line_of(node);
                 for p in paths {
+                    if p.starts_with("crate::") || p.starts_with("super::") {
+                        out.local_imports.push(p.clone());
+                    }
                     if HOST_IMPORT_PREFIXES
                         .iter()
                         .any(|prefix| p == *prefix || p.starts_with(&format!("{prefix}::")))

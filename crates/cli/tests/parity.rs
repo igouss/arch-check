@@ -29,8 +29,8 @@ fn all_cross_language_negative_fixtures_fail_with_expected_rule_ids() {
         "fixture parity suite failed:\nstdout: {stdout}\nstderr: {stderr}"
     );
     assert!(
-        stdout.contains("55 negative fixtures verified"),
-        "expected 55 fixtures verified, got: {stdout}"
+        stdout.contains("56 negative fixtures verified"),
+        "expected 56 fixtures verified, got: {stdout}"
     );
 }
 
@@ -210,4 +210,40 @@ fn blood_tree_sitter_catches_needs_and_inline_tests_without_string_false_positiv
     assert!(stderr.contains("F1.1 packages/bad/src/lib.blood:1"), "missing F1.1: {stderr}");
     assert!(stderr.contains("F2.12 packages/bad/src/lib.blood:2"), "missing F2.12: {stderr}");
     assert!(stderr.contains("F1.2 packages/bad/src/lib.blood:3"), "missing F1.2 on dangling ffi_adr: {stderr}");
+}
+
+/// covers: F4.2
+#[test]
+fn rust_workspace_outside_crates_and_renamed_deps_are_checked() {
+    let tmp = std::env::temp_dir().join("arch-check-root-ws-test");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("core-pkg/src")).unwrap();
+    fs::create_dir_all(tmp.join("foundations")).unwrap();
+
+    fs::write(tmp.join("foundations/domain-deps.txt"), "serde\n").unwrap();
+    fs::write(
+        tmp.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"core-pkg\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("core-pkg/Cargo.toml"),
+        "[package]\nname = \"core-pkg\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lints]\nworkspace = true\n[package.metadata.arch]\nrole = \"domain\"\n[dependencies]\nhttp_alias = { package = \"reqwest\", version = \"0.12\" }\n",
+    )
+    .unwrap();
+    fs::write(tmp.join("core-pkg/src/lib.rs"), "#![no_std]\n").unwrap();
+
+    let output = Command::new(bin())
+        .arg("check")
+        .arg(&tmp)
+        .output()
+        .expect("run root ws check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let _ = fs::remove_dir_all(&tmp);
+
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("F4.2 core-pkg/Cargo.toml") && stderr.contains("reqwest"),
+        "expected F4.2 naming unwrapped package reqwest, got: {stderr}"
+    );
 }

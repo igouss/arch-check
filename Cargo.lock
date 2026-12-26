@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "arch-check"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arch-check-core",
  "serde",
@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "arch-check-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-blood"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "tree-sitter-language",

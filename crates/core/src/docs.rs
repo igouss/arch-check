@@ -99,6 +99,33 @@ fn parse_adr_status(lines: &[(usize, &str)]) -> Option<&'static str> {
     None
 }
 
+fn is_iso_date(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 10 {
+        return false;
+    }
+    let prefix = bytes.get(..10).unwrap_or(&[]);
+    let is_digit = |i: usize| prefix.get(i).is_some_and(u8::is_ascii_digit);
+    is_digit(0)
+        && is_digit(1)
+        && is_digit(2)
+        && is_digit(3)
+        && prefix.get(4) == Some(&b'-')
+        && is_digit(5)
+        && is_digit(6)
+        && prefix.get(7) == Some(&b'-')
+        && is_digit(8)
+        && is_digit(9)
+}
+
+fn has_valid_adr_date(lines: &[(usize, &str)]) -> bool {
+    lines.iter().any(|&(_, line)| {
+        line.trim()
+            .strip_prefix("- **Date:**")
+            .is_some_and(|rest| is_iso_date(rest.trim()))
+    })
+}
+
 fn contains_verify_marker(lines: &[(usize, &str)]) -> bool {
     lines.iter().any(|&(_, line)| {
         let lower = line.to_ascii_lowercase();
@@ -126,7 +153,25 @@ fn check_adrs(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
                 ),
             });
         }
+        if !has_valid_adr_date(&lines) {
+            findings.push(Finding {
+                rule: RuleId::F7_6,
+                path: doc.path.clone(),
+                line: None,
+                message: String::from(
+                    "Add `- **Date:** YYYY-MM-DD` to the ADR metadata header.",
+                ),
+            });
+        }
         let sections = extract_level2_sections(&lines);
+        if !sections.contains_key("Decision") {
+            findings.push(Finding {
+                rule: RuleId::F7_6,
+                path: doc.path.clone(),
+                line: None,
+                message: String::from("Add a `## Decision` section to the ADR."),
+            });
+        }
         if !sections.contains_key("Revisit When") {
             findings.push(Finding {
                 rule: RuleId::F7_6,

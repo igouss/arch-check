@@ -1,0 +1,40 @@
+name: arch-check
+description: Install prebuilt arch-check binary and optionally run architectural fitness checks
+inputs:
+  version:
+    description: Release tag to install (e.g. v0.2.0) or "latest"
+    required: false
+    default: latest
+  run:
+    description: Arguments to pass to `arch-check` (set to empty string to install only)
+    required: false
+    default: "check ."
+
+runs:
+  using: composite
+  steps:
+    - name: Install arch-check
+      shell: bash
+      env:
+        ARCH_CHECK_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        arch="$(uname -m)"
+        case "$arch" in
+          x86_64|amd64) asset="arch-check-linux-x86_64.tar.gz" ;;
+          aarch64|arm64) asset="arch-check-linux-aarch64.tar.gz" ;;
+          *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+        esac
+        if [ "$ARCH_CHECK_VERSION" = "latest" ]; then
+          url="https://github.com/igouss/arch-check/releases/latest/download/${asset}"
+        else
+          url="https://github.com/igouss/arch-check/releases/download/${ARCH_CHECK_VERSION}/${asset}"
+        fi
+        mkdir -p "$HOME/.local/bin"
+        curl -fsSL "$url" | tar -xz -C "$HOME/.local/bin"
+        chmod +x "$HOME/.local/bin/arch-check"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+    - name: Run arch-check
+      if: ${{ inputs.run != '' }}
+      shell: bash
+      run: arch-check ${{ inputs.run }}

@@ -86,6 +86,9 @@ fn count_public_exports(root: Node<'_>) -> usize {
 }
 
 fn record_import_specifier(spec: &str, line: usize, rel_path: &str, out: &mut FileAnalysis) {
+    if spec.starts_with("./") || spec.starts_with("../") {
+        out.local_imports.push(spec.to_owned());
+    }
     if spec.starts_with("node:") {
         out.facts.push(SourceFact {
             kind: FactKind::HostImport,

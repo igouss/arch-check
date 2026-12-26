@@ -20,9 +20,17 @@ arch-check ambient .
 arch-check fixtures tests/fixtures
 ```
 
+## GitHub Actions CI
+
+```yaml
+- uses: igouss/arch-check@v0.2.0
+  with:
+    run: check .
+```
+
 ## Tier-0 Flat Repos & Arbitrary Languages (`foundations/arch.toml`)
 
-Any repository—regardless of language or directory layout—can declare unit roles (or file-level splits in a flat repo) in `foundations/arch.toml`:
+Any repository—regardless of language or directory layout—can declare unit roles (or file-level splits in a flat repo) in `foundations/arch.toml`. Relative imports between Tier-0 units (`./...`, `../...`, `crate::...`, `super::...`) are resolved automatically so `F4.1` prevents pure `domain` files from importing `entry`/`shell` files:
 
 ```toml
 tier = 0

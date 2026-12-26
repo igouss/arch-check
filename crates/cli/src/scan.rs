@@ -138,7 +138,14 @@ fn default_dot() -> String {
 }
 
 #[derive(Deserialize, Default)]
+struct CargoWorkspace {
+    #[serde(default)]
+    members: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
 struct CargoManifest {
+    workspace: Option<CargoWorkspace>,
     package: Option<CargoPackage>,
     lints: Option<CargoLints>,
     #[serde(default)]
@@ -273,22 +280,86 @@ pub fn scan_repo(root: &Path) -> RepoSnapshot {
     snapshot
 }
 
+fn resolve_cargo_dep_names(deps: &BTreeMap<String, toml::Value>) -> Vec<String> {
+    deps.iter()
+        .map(|(alias, val)| {
+            val.as_table()
+                .and_then(|tbl| tbl.get("package"))
+                .and_then(toml::Value::as_str)
+                .map_or_else(|| alias.clone(), str::to_owned)
+        })
+        .collect()
+}
+
+fn collect_rust_manifests(root: &Path) -> Vec<PathBuf> {
+    let mut manifests = BTreeSet::new();
+    let root_cargo = root.join("Cargo.toml");
+    let has_arch_toml = root.join("foundations/arch.toml").exists();
+
+    if let Ok(content) = fs::read_to_string(&root_cargo)
+        && let Ok(parsed) = toml::from_str::<CargoManifest>(&content)
+    {
+        if let Some(ws) = &parsed.workspace {
+            for member in &ws.members {
+                let trimmed = member.trim_matches('/');
+                if let Some(prefix) = trimmed.strip_suffix("/*") {
+                    let parent = if prefix.is_empty() {
+                        root.to_path_buf()
+                    } else {
+                        root.join(prefix)
+                    };
+                    if let Ok(entries) = fs::read_dir(&parent) {
+                        for entry in entries.flatten() {
+                            let candidate = entry.path().join("Cargo.toml");
+                            if candidate.is_file() {
+                                manifests.insert(candidate);
+                            }
+                        }
+                    }
+                } else {
+                    let candidate = if trimmed.is_empty() || trimmed == "." {
+                        root_cargo.clone()
+                    } else {
+                        root.join(trimmed).join("Cargo.toml")
+                    };
+                    if candidate.is_file() {
+                        manifests.insert(candidate);
+                    }
+                }
+            }
+        }
+        if let Some(pkg) = &parsed.package {
+            let has_arch_meta = pkg.metadata.as_ref().and_then(|m| m.arch.as_ref()).is_some();
+            if has_arch_meta || parsed.workspace.is_some() || !has_arch_toml {
+                manifests.insert(root_cargo);
+            }
+        }
+    }
+
+    let crates_dir = root.join("crates");
+    if crates_dir.is_dir() {
+        let mut under_crates = Vec::new();
+        collect_files(
+            &crates_dir,
+            &|p| p.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml"),
+            &mut under_crates,
+        );
+        manifests.extend(under_crates);
+    }
+
+    manifests.into_iter().collect()
+}
+
 fn scan_rust_crates(
     root: &Path,
     external_extractors: &[ExternalExtractor],
     units: &mut Vec<Unit>,
     discovered_dirs: &mut BTreeSet<String>,
 ) {
-    let crates_dir = root.join("crates");
-    if !crates_dir.is_dir() {
+    let manifests = collect_rust_manifests(root);
+    if manifests.is_empty() {
         return;
     }
-    let mut manifests = Vec::new();
-    collect_files(
-        &crates_dir,
-        &|p| p.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml"),
-        &mut manifests,
-    );
 
     for manifest_path in manifests {
         let Ok(content) = fs::read_to_string(&manifest_path) else {
@@ -369,8 +440,8 @@ fn scan_rust_crates(
             contexts: arch.as_ref().map(|a| a.contexts.clone()).unwrap_or_default(),
             ffi_adr: arch.as_ref().and_then(|a| a.ffi_adr.clone()),
             max_pub_items: arch.as_ref().and_then(|a| a.max_pub_items),
-            prod_deps: parsed.dependencies.keys().cloned().collect(),
-            dev_deps: parsed.dev_dependencies.keys().cloned().collect(),
+            prod_deps: resolve_cargo_dep_names(&parsed.dependencies),
+            dev_deps: resolve_cargo_dep_names(&parsed.dev_dependencies),
             caps: Vec::new(),
             is_tier0_file_unit: false,
             has_workspace_lints: parsed.lints.is_some_and(|l| l.workspace),
@@ -590,6 +661,8 @@ fn scan_arch_toml_and_blood(
     }
 
     let mut arch_registered_paths: BTreeSet<String> = BTreeSet::new();
+    let mut tier0_file_to_unit: BTreeMap<String, String> = BTreeMap::new();
+    let mut tier0_imports: Vec<(usize, String, Vec<String>)> = Vec::new();
 
     if let Some(raw) = arch_toml_raw {
         let parsed: ArchTomlFile = toml::from_str(&raw).unwrap_or_default();
@@ -642,6 +715,7 @@ fn scan_arch_toml_and_blood(
             let mut src_test_files = Vec::new();
             let mut has_no_std = None;
             let mut has_extern_std = false;
+            let unit_idx = units.len();
 
             if is_tier0_file_unit {
                 let entry_set: BTreeSet<String> = spec.entry.iter().cloned().collect();
@@ -659,6 +733,7 @@ fn scan_arch_toml_and_blood(
                     }
                     for f in target_files {
                         let rel = rel_posix(root, &f);
+                        tier0_file_to_unit.insert(rel.clone(), spec.name.clone());
                         let Ok(src) = fs::read_to_string(&f) else {
                             continue;
                         };
@@ -672,6 +747,9 @@ fn scan_arch_toml_and_blood(
                             is_entry,
                             external_extractors,
                         );
+                        if !analysis.local_imports.is_empty() {
+                            tier0_imports.push((unit_idx, rel.clone(), analysis.local_imports));
+                        }
                         if is_entry {
                             entry_exports.push(EntryExports {
                                 path: rel.clone(),
@@ -760,6 +838,19 @@ fn scan_arch_toml_and_blood(
         }
     }
 
+    // Resolve relative/local imports between Tier-0 file units so F4.1 enforces role boundaries.
+    for (unit_idx, from_rel, imports) in tier0_imports {
+        let from_unit_name = units[unit_idx].name.clone();
+        for imp in imports {
+            if let Some(target_unit) = resolve_tier0_import(&from_rel, &imp, &tier0_file_to_unit)
+                && target_unit != from_unit_name
+                && !units[unit_idx].prod_deps.contains(&target_unit)
+            {
+                units[unit_idx].prod_deps.push(target_unit);
+            }
+        }
+    }
+
     // Any Blood workspace member missing from foundations/arch.toml triggers F1.5.
     if let Ok(ws_text) = fs::read_to_string(&workspace_blood) {
         for member in parse_workspace_members(&ws_text) {
@@ -807,6 +898,105 @@ fn scan_arch_toml_and_blood(
             });
         }
     }
+}
+
+fn normalize_joined(base_dir: &str, rel: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    if !base_dir.is_empty() && base_dir != "." {
+        for seg in base_dir.split('/') {
+            if !seg.is_empty() && seg != "." {
+                parts.push(seg);
+            }
+        }
+    }
+    for seg in rel.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            parts.pop()?;
+        } else {
+            parts.push(seg);
+        }
+    }
+    Some(parts.join("/"))
+}
+
+fn resolve_tier0_import(
+    from_rel: &str,
+    imp: &str,
+    file_to_unit: &BTreeMap<String, String>,
+) -> Option<String> {
+    let base_dir = match from_rel.rsplit_once('/') {
+        Some((dir, _)) => dir,
+        None => "",
+    };
+
+    if imp.starts_with("./") || imp.starts_with("../") {
+        let norm = normalize_joined(base_dir, imp)?;
+        if let Some(unit) = file_to_unit.get(&norm) {
+            return Some(unit.clone());
+        }
+        // Handle TypeScript ESM imports written with `.js` / `.mjs` pointing at `.ts` / `.tsx` / `.mts`
+        if let Some(stem) = norm
+            .strip_suffix(".js")
+            .or_else(|| norm.strip_suffix(".mjs"))
+            .or_else(|| norm.strip_suffix(".cjs"))
+        {
+            for ext in [".ts", ".tsx", ".mts", ".cts"] {
+                let candidate = format!("{stem}{ext}");
+                if let Some(unit) = file_to_unit.get(&candidate) {
+                    return Some(unit.clone());
+                }
+            }
+        }
+        for suffix in [
+            ".ts",
+            ".tsx",
+            ".mts",
+            ".js",
+            ".mjs",
+            "/index.ts",
+            "/index.tsx",
+            "/index.js",
+            ".rs",
+            "/mod.rs",
+        ] {
+            let candidate = format!("{norm}{suffix}");
+            if let Some(unit) = file_to_unit.get(&candidate) {
+                return Some(unit.clone());
+            }
+        }
+        return None;
+    }
+
+    if let Some(rest) = imp.strip_prefix("crate::") {
+        let module = rest.split("::").next().unwrap_or("");
+        if !module.is_empty() {
+            for candidate in [
+                format!("src/{module}.rs"),
+                format!("src/{module}/mod.rs"),
+                format!("{module}.rs"),
+            ] {
+                if let Some(unit) = file_to_unit.get(&candidate) {
+                    return Some(unit.clone());
+                }
+            }
+        }
+    } else if let Some(rest) = imp.strip_prefix("super::") {
+        let module = rest.split("::").next().unwrap_or("");
+        if !module.is_empty() {
+            for rel in [format!("{module}.rs"), format!("{module}/mod.rs")] {
+                if let Some(norm) = normalize_joined(base_dir, &rel)
+                    && let Some(unit) = file_to_unit.get(&norm)
+                {
+                    return Some(unit.clone());
+                }
+            }
+        }
+    }
+
+    None
 }
 
 fn is_adr_filename(rel: &str) -> bool {
