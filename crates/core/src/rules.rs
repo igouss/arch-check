@@ -48,6 +48,8 @@ pub enum RuleId {
     F7_7,
     #[serde(rename = "F7.8")]
     F7_8,
+    #[serde(rename = "F7.9")]
+    F7_9,
 }
 
 impl RuleId {
@@ -76,6 +78,7 @@ impl RuleId {
             Self::F7_6 => "F7.6",
             Self::F7_7 => "F7.7",
             Self::F7_8 => "F7.8",
+            Self::F7_9 => "F7.9",
         }
     }
 }
@@ -140,7 +143,7 @@ impl fmt::Display for Finding {
     }
 }
 
-const CATALOG: [RuleInfo; 22] = [
+const CATALOG: [RuleInfo; 23] = [
     RuleInfo {
         id: RuleId::F1_1,
         summary: "Pure hostless domain/api/kit core (no host imports, host globals, std, or non-empty caps)",
@@ -312,6 +315,14 @@ const CATALOG: [RuleInfo; 22] = [
     RuleInfo {
         id: RuleId::F7_8,
         summary: "Spec IDs in `spec/README.md` are unique and every property/slice reference resolves",
+        rust: Enforcement::Universal,
+        typescript: Enforcement::Universal,
+        blood: Enforcement::Universal,
+        generic: Enforcement::Universal,
+    },
+    RuleInfo {
+        id: RuleId::F7_9,
+        summary: "Docs stay high-level: no implementation-detail literals (LOC budgets, durations/TTLs, percentages, Unix modes, HTTP codes, loopback/ports, pinned versions, or seed files)",
         rust: Enforcement::Universal,
         typescript: Enforcement::Universal,
         blood: Enforcement::Universal,

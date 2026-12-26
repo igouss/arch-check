@@ -10,6 +10,7 @@ pub fn check_docs(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
     check_adrs(repo, findings);
     check_spec_ids(repo, findings);
     check_markdown_links_and_tombstones(repo, findings);
+    check_doc_abstraction_level(repo, findings);
 }
 
 fn strip_fenced_blocks(markdown: &str) -> Vec<(usize, &str)> {
@@ -493,6 +494,304 @@ fn check_markdown_links_and_tombstones(repo: &RepoSnapshot, findings: &mut Vec<F
                         ),
                     });
                 }
+            }
+        }
+    }
+}
+
+fn is_changelog(path: &str) -> bool {
+    path == "CHANGELOG.md" || path.ends_with("/CHANGELOG.md")
+}
+
+fn is_token_delimiter(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '`' | '*' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '"' | '\'' | '|' | '<' | '>'
+        )
+}
+
+fn strip_urls(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for word in line.split_whitespace() {
+        let trimmed = word.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '`'));
+        if trimmed.starts_with("https://")
+            || trimmed.starts_with("http://")
+            || trimmed.starts_with("file://")
+            || trimmed.contains("](https://")
+            || trimmed.contains("](http://")
+        {
+            if let Some((label, _)) = word.split_once("](") {
+                out.push_str(label);
+                out.push(' ');
+            }
+            continue;
+        }
+        out.push_str(word);
+        out.push(' ');
+    }
+    out
+}
+
+fn is_ascii_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_numeric_literal(s: &str) -> bool {
+    let s = s.trim_start_matches('~');
+    if s.is_empty() {
+        return false;
+    }
+    if let Some((a, b)) = s.split_once('.') {
+        return is_ascii_digits(a) && is_ascii_digits(b);
+    }
+    is_ascii_digits(s)
+}
+
+fn is_octal_digits(s: &str) -> bool {
+    (s.len() == 3 || s.len() == 4) && s.bytes().all(|b| matches!(b, b'0'..=b'7'))
+}
+
+fn is_unix_octal_mode(prev_lower: &str, tok: &str) -> bool {
+    if let Some(rest) = tok.strip_prefix("0o") {
+        return is_octal_digits(rest);
+    }
+    matches!(prev_lower, "mode" | "chmod")
+        && tok.len() == 4
+        && tok.starts_with('0')
+        && is_octal_digits(tok)
+}
+
+fn is_loopback_or_port(prev_lower: &str, tok: &str) -> bool {
+    if tok.contains("127.0.0.1") || tok.contains("0.0.0.0") {
+        return true;
+    }
+    if let Some(rest) = tok.strip_prefix("localhost:") {
+        let port = rest.split('/').next().unwrap_or("");
+        return (2..=5).contains(&port.len()) && is_ascii_digits(port);
+    }
+    prev_lower == "port" && (2..=5).contains(&tok.len()) && is_ascii_digits(tok)
+}
+
+fn is_code_budget(prev: &str, tok: &str) -> bool {
+    let lower = tok.to_ascii_lowercase();
+    if lower == "loc" && prev.bytes().any(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    if let Some(stem) = lower
+        .strip_suffix("-loc")
+        .or_else(|| lower.strip_suffix("-line"))
+        .or_else(|| lower.strip_suffix("-lines"))
+    {
+        return stem.bytes().any(|b| b.is_ascii_digit());
+    }
+    false
+}
+
+fn is_percentage(tok: &str) -> bool {
+    tok.strip_suffix('%').is_some_and(is_numeric_literal)
+}
+
+fn is_compact_duration(tok: &str) -> bool {
+    for suffix in ["ms", "secs", "sec", "mins", "min", "hrs", "hr", "s", "h", "d"] {
+        if let Some(num) = tok.strip_suffix(suffix)
+            && is_numeric_literal(num)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_duration_pair(prev: &str, tok_lower: &str) -> bool {
+    is_numeric_literal(prev)
+        && matches!(
+            tok_lower,
+            "ms" | "second"
+                | "seconds"
+                | "sec"
+                | "secs"
+                | "minute"
+                | "minutes"
+                | "min"
+                | "mins"
+                | "hour"
+                | "hours"
+                | "hr"
+                | "hrs"
+                | "day"
+                | "days"
+        )
+}
+
+fn is_pinned_version(prev_lower: &str, tok: &str) -> bool {
+    let stripped = tok
+        .trim_start_matches(['v', 'V'])
+        .trim_end_matches(['+', '.', ':']);
+    let mut parts = stripped.split('.');
+    if let (Some(maj), Some(min), Some(pat), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    {
+        let pat_num = pat.split(['-', '+']).next().unwrap_or("");
+        if is_ascii_digits(maj) && is_ascii_digits(min) && is_ascii_digits(pat_num) {
+            return true;
+        }
+    }
+    if let Some((maj, rest)) = stripped.split_once('.')
+        && is_ascii_digits(maj)
+        && (rest == "x" || rest == "X")
+    {
+        return true;
+    }
+    if matches!(prev_lower, ">=" | "<=" | "==" | ">" | "<") {
+        let mut p2 = stripped.split('.');
+        if let (Some(maj), Some(min)) = (p2.next(), p2.next())
+            && is_ascii_digits(maj)
+            && is_ascii_digits(min)
+        {
+            return true;
+        }
+    }
+    if matches!(
+        prev_lower,
+        "node" | "node.js" | "rust" | "python" | "go" | "blood" | "effect" | "cucumber"
+    ) {
+        if let Some(base) = tok.strip_suffix('+')
+            && is_numeric_literal(base)
+        {
+            return true;
+        }
+        let mut p2 = stripped.split('.');
+        if let (Some(maj), Some(min), None) = (p2.next(), p2.next(), p2.next())
+            && is_ascii_digits(maj)
+            && is_ascii_digits(min)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_http_status_code(tok: &str) -> bool {
+    matches!(
+        tok,
+        "200" | "201" | "204" | "301" | "302" | "304" | "307" | "308" | "400" | "401" | "403"
+            | "404" | "409" | "413" | "422" | "429" | "500" | "502" | "503" | "504"
+    )
+}
+
+fn line_has_http_context(lower: &str) -> bool {
+    lower.contains("http")
+        || lower.contains("status")
+        || lower.contains("returns ")
+        || lower.contains("reject")
+        || lower.contains("endpoint")
+        || lower.contains("origin")
+        || lower.contains("oauth")
+        || lower.contains("unauthorized")
+        || lower.contains("forbidden")
+        || lower.contains("conflict")
+        || lower.contains("get /")
+        || lower.contains("post /")
+        || lower.contains("put /")
+        || lower.contains("delete /")
+}
+
+fn check_doc_abstraction_level(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
+    if repo.existing_paths.contains("foundations/sim-seeds.txt") {
+        findings.push(Finding {
+            rule: RuleId::F7_9,
+            path: String::from("foundations/sim-seeds.txt"),
+            line: None,
+            message: String::from(
+                "Remove static simulation seed list from docs/foundations; keep deterministic seeds inside test harnesses.",
+            ),
+        });
+    }
+
+    for doc in &repo.docs {
+        if is_changelog(&doc.path) {
+            continue;
+        }
+        for (line_no, raw_line) in strip_fenced_blocks(&doc.content) {
+            let trimmed = raw_line.trim();
+            if trimmed.starts_with("- **Date:**") {
+                continue;
+            }
+
+            // Detect loopback/explicit ports before stripping URLs (e.g. `http://127.0.0.1:8787`).
+            let raw_tokens: Vec<&str> = raw_line
+                .split(is_token_delimiter)
+                .filter(|t| !t.is_empty())
+                .collect();
+            let mut flagged_line = false;
+            let mut prev = "";
+            for tok in &raw_tokens {
+                let clean = tok.trim_end_matches(['.', ':']);
+                let prev_lower = prev.to_ascii_lowercase();
+                if is_loopback_or_port(&prev_lower, clean) {
+                    findings.push(Finding {
+                        rule: RuleId::F7_9,
+                        path: doc.path.clone(),
+                        line: Some(line_no),
+                        message: format!(
+                            "Remove loopback/port detail `{clean}` from docs; keep bind addresses and ports in code/config."
+                        ),
+                    });
+                    flagged_line = true;
+                    break;
+                }
+                prev = clean;
+            }
+            if flagged_line {
+                continue;
+            }
+
+            let scrubbed = strip_urls(raw_line);
+            let lower_line = scrubbed.to_ascii_lowercase();
+            let http_ctx = line_has_http_context(&lower_line);
+            let tokens: Vec<&str> = scrubbed
+                .split(is_token_delimiter)
+                .filter(|t| !t.is_empty())
+                .collect();
+
+            let mut prev = "";
+            for tok in &tokens {
+                let clean = tok.trim_end_matches(['.', ':']);
+                if clean.is_empty() {
+                    continue;
+                }
+                let clean_lower = clean.to_ascii_lowercase();
+                let prev_lower = prev.to_ascii_lowercase();
+
+                let reason = if is_unix_octal_mode(&prev_lower, clean) {
+                    Some("Unix file permission mode")
+                } else if is_code_budget(prev, clean) {
+                    Some("LOC/line-count budget")
+                } else if is_percentage(clean) {
+                    Some("percentage/metric literal")
+                } else if is_compact_duration(clean) || is_duration_pair(prev, &clean_lower) {
+                    Some("duration/TTL/schedule literal")
+                } else if is_pinned_version(&prev_lower, clean) {
+                    Some("pinned software/dependency version")
+                } else if is_http_status_code(clean) && (prev_lower == "http" || http_ctx) {
+                    Some("HTTP status code")
+                } else {
+                    None
+                };
+
+                if let Some(kind) = reason {
+                    findings.push(Finding {
+                        rule: RuleId::F7_9,
+                        path: doc.path.clone(),
+                        line: Some(line_no),
+                        message: format!(
+                            "Remove {kind} (`{clean}`) from docs; keep implementation details in code or mechanical checks."
+                        ),
+                    });
+                    break;
+                }
+                prev = clean;
             }
         }
     }

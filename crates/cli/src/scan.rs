@@ -1040,7 +1040,7 @@ fn scan_markdown_docs(root: &Path, out: &mut Vec<MarkdownDoc>) {
         root_mds.sort();
         md_files.extend(root_mds);
     }
-    for sub in ["docs", "spec"] {
+    for sub in ["docs", "spec", "profiles", "modules", "prompts", "skills"] {
         let dir = root.join(sub);
         if dir.is_dir() {
             collect_files(
