@@ -107,7 +107,6 @@ pub enum Lint {
     InlineCoreTests,
     SilentLintSuppression,
     CompatShim,
-    ExcessivePublicApi,
     ForbiddenWorkspaceDep,
     UnlistedDomainDep,
     CyclicDependency,
@@ -133,7 +132,6 @@ impl Lint {
             Self::InlineCoreTests => "inline_core_tests",
             Self::SilentLintSuppression => "silent_lint_suppression",
             Self::CompatShim => "compat_shim",
-            Self::ExcessivePublicApi => "excessive_public_api",
             Self::ForbiddenWorkspaceDep => "forbidden_workspace_dep",
             Self::UnlistedDomainDep => "unlisted_domain_dep",
             Self::CyclicDependency => "cyclic_dependency",
@@ -160,9 +158,7 @@ impl Lint {
             | Self::CompatShim
             | Self::MissingNegativeFixture
             | Self::ImplementationComment => LintGroup::Hygiene,
-            Self::ExcessivePublicApi
-            | Self::MissingAdapterMetadata
-            | Self::CrossQuantumSyncCall => LintGroup::Boundaries,
+            Self::MissingAdapterMetadata | Self::CrossQuantumSyncCall => LintGroup::Boundaries,
             Self::ForbiddenWorkspaceDep
             | Self::UnlistedDomainDep
             | Self::CyclicDependency
@@ -184,7 +180,6 @@ impl Lint {
             "inline_core_tests" => Some(Self::InlineCoreTests),
             "silent_lint_suppression" => Some(Self::SilentLintSuppression),
             "compat_shim" => Some(Self::CompatShim),
-            "excessive_public_api" => Some(Self::ExcessivePublicApi),
             "forbidden_workspace_dep" => Some(Self::ForbiddenWorkspaceDep),
             "unlisted_domain_dep" => Some(Self::UnlistedDomainDep),
             "cyclic_dependency" => Some(Self::CyclicDependency),
@@ -342,7 +337,7 @@ impl fmt::Display for Finding {
     }
 }
 
-const CATALOG: [LintInfo; 20] = [
+const CATALOG: [LintInfo; 19] = [
     LintInfo {
         lint: Lint::ImpureCore,
         group: LintGroup::Purity,
@@ -434,18 +429,6 @@ const CATALOG: [LintInfo; 20] = [
         summary: "No deprecation or backward-compatibility shims (`#[deprecated]`, `@deprecated`, `TODO(compat)`)",
         why: "Leaving dead compatibility aliases accumulates stale paths that confuse both humans and agents.",
         how_to_fix: "Refactor callers directly and delete obsolete symbols.",
-        rust: Enforcement::Ast,
-        typescript: Enforcement::Ast,
-        blood: Enforcement::Ast,
-        generic: Enforcement::Plugin,
-    },
-    LintInfo {
-        lint: Lint::ExcessivePublicApi,
-        group: LintGroup::Boundaries,
-        default_level: LintLevel::Deny,
-        summary: "Public API surface stays within minimal export budget (`max_pub_items`, default 12)",
-        why: "Narrow public boundaries reduce coupling and keep internals freely refactorable.",
-        how_to_fix: "Reduce exported symbols to the minimal caller boundary, or raise `max_pub_items` explicitly if justified.",
         rust: Enforcement::Ast,
         typescript: Enforcement::Ast,
         blood: Enforcement::Ast,
@@ -601,17 +584,16 @@ pub const fn lint_info(lint: Lint) -> &'static LintInfo {
         Lint::InlineCoreTests => &CATALOG[5],
         Lint::SilentLintSuppression => &CATALOG[6],
         Lint::CompatShim => &CATALOG[7],
-        Lint::ExcessivePublicApi => &CATALOG[8],
-        Lint::ForbiddenWorkspaceDep => &CATALOG[9],
-        Lint::UnlistedDomainDep => &CATALOG[10],
-        Lint::CyclicDependency => &CATALOG[11],
-        Lint::TestDepInProd => &CATALOG[12],
-        Lint::LeakedConfinedDep => &CATALOG[13],
-        Lint::MissingAdapterMetadata => &CATALOG[14],
-        Lint::CrossQuantumSyncCall => &CATALOG[15],
-        Lint::UngrantedAmbientAuthority => &CATALOG[16],
-        Lint::MissingNegativeFixture => &CATALOG[17],
-        Lint::TestReadsRepoFiles => &CATALOG[18],
-        Lint::ImplementationComment => &CATALOG[19],
+        Lint::ForbiddenWorkspaceDep => &CATALOG[8],
+        Lint::UnlistedDomainDep => &CATALOG[9],
+        Lint::CyclicDependency => &CATALOG[10],
+        Lint::TestDepInProd => &CATALOG[11],
+        Lint::LeakedConfinedDep => &CATALOG[12],
+        Lint::MissingAdapterMetadata => &CATALOG[13],
+        Lint::CrossQuantumSyncCall => &CATALOG[14],
+        Lint::UngrantedAmbientAuthority => &CATALOG[15],
+        Lint::MissingNegativeFixture => &CATALOG[16],
+        Lint::TestReadsRepoFiles => &CATALOG[17],
+        Lint::ImplementationComment => &CATALOG[18],
     }
 }

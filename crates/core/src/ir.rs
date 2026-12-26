@@ -120,11 +120,6 @@ impl Role {
     }
 
     #[must_use]
-    pub const fn is_api_budgeted(self) -> bool {
-        matches!(self, Self::Domain | Self::Api | Self::Kit | Self::App)
-    }
-
-    #[must_use]
     pub const fn is_testing(self) -> bool {
         matches!(self, Self::KitTesting | Self::Test)
     }
@@ -188,12 +183,6 @@ pub struct SourceFact {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EntryExports {
-    pub path: String,
-    pub count: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unit {
     pub name: String,
     pub manifest_path: String,
@@ -206,7 +195,6 @@ pub struct Unit {
     pub calls: Option<String>,
     pub contexts: Vec<String>,
     pub ffi_adr: Option<String>,
-    pub max_pub_items: Option<usize>,
     pub prod_deps: Vec<String>,
     pub dev_deps: Vec<String>,
     pub caps: Vec<String>,
@@ -219,7 +207,6 @@ pub struct Unit {
     pub lib_path: Option<String>,
     pub clippy_toml_path: Option<String>,
     pub clippy_toml_content: Option<String>,
-    pub entry_exports: Vec<EntryExports>,
     pub src_test_files: Vec<String>,
     pub facts: Vec<SourceFact>,
 }

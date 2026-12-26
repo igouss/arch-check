@@ -28,8 +28,8 @@ fn all_cross_language_negative_fixtures_fail_with_expected_lints() {
         "fixture parity suite failed:\nstdout: {stdout}\nstderr: {stderr}"
     );
     assert!(
-        stdout.contains("62 negative fixtures verified"),
-        "expected 62 fixtures verified, got: {stdout}"
+        stdout.contains("58 negative fixtures verified"),
+        "expected 58 fixtures verified, got: {stdout}"
     );
 }
 
@@ -49,7 +49,7 @@ fn ast_extractors_avoid_false_positives_on_strings_comments_and_private_items() 
 
     fs::write(
         tmp.join("packages/clean/package.json"),
-        r#"{"name":"clean-ts","arch":{"role":"domain","maxExports":2}}"#,
+        r#"{"name":"clean-ts","arch":{"role":"domain"}}"#,
     )
     .unwrap();
     fs::write(tmp.join("packages/clean/tsconfig.json"), "{}").unwrap();
@@ -68,7 +68,7 @@ export type MenuList = Array<string>
 
     fs::write(
         tmp.join("crates/clean/Cargo.toml"),
-        "[package]\nname = \"clean-rs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lints]\nworkspace = true\n[package.metadata.arch]\nrole = \"domain\"\nmax_pub_items = 2\n",
+        "[package]\nname = \"clean-rs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lints]\nworkspace = true\n[package.metadata.arch]\nrole = \"domain\"\n",
     )
     .unwrap();
     fs::write(
@@ -120,7 +120,7 @@ fn external_extractor_plugin_enforces_lints_for_arbitrary_language() {
 [[extractor]]
 language = "python"
 extensions = ["py"]
-command = ["python3", "-c", "import json,sys; d=json.load(sys.stdin); facts=[{'kind':'host_import','path':d['path'],'line':1,'detail':'os'}] if 'import os' in d['content'] else []; print(json.dumps({'facts':facts,'export_count':1}))"]
+command = ["python3", "-c", "import json,sys; d=json.load(sys.stdin); facts=[{'kind':'host_import','path':d['path'],'line':1,'detail':'os'}] if 'import os' in d['content'] else []; print(json.dumps({'facts':facts}))"]
 "#,
     )
     .unwrap();
@@ -161,7 +161,7 @@ fn blood_tree_sitter_catches_needs_and_inline_tests_without_string_false_positiv
     fs::write(tmp.join("blood-lint.json"), "{\"lexicon\": true}\n").unwrap();
     fs::write(
         tmp.join("foundations/arch.toml"),
-        "[[unit]]\nname = \"clean\"\npath = \"packages/clean\"\nrole = \"domain\"\nmax_pub_items = 2\n\n[[unit]]\nname = \"bad\"\npath = \"packages/bad\"\nrole = \"domain\"\nffi_adr = \"D99\"\n",
+        "[[unit]]\nname = \"clean\"\npath = \"packages/clean\"\nrole = \"domain\"\n\n[[unit]]\nname = \"bad\"\npath = \"packages/bad\"\nrole = \"domain\"\nffi_adr = \"D99\"\n",
     )
     .unwrap();
 

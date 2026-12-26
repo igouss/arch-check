@@ -131,7 +131,7 @@ pub fn parse_workspace_members(content: &str) -> Vec<String> {
     Vec::new()
 }
 
-pub fn analyze(rel_path: &str, content: &str, is_entry: bool, is_test: bool) -> FileAnalysis {
+pub fn analyze(rel_path: &str, content: &str, is_test: bool) -> FileAnalysis {
     let mut out = FileAnalysis::default();
     let Some(tree) = parse_tree(content) else {
         return out;
@@ -139,45 +139,8 @@ pub fn analyze(rel_path: &str, content: &str, is_entry: bool, is_test: bool) -> 
     let root = tree.root_node();
     let src = content.as_bytes();
 
-    if is_entry {
-        out.export_count = count_public_exports(root, src);
-    }
-
     visit(root, src, rel_path, is_test, &mut out);
     out
-}
-
-fn has_pub_visibility(node: Node<'_>, src: &[u8]) -> bool {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == "visibility" {
-            return node_text(child, src).trim() == "pub";
-        }
-    }
-    false
-}
-
-fn count_public_exports(root: Node<'_>, src: &[u8]) -> usize {
-    let mut count = 0usize;
-    let mut cursor = root.walk();
-    for child in root.children(&mut cursor) {
-        if matches!(
-            child.kind(),
-            "fn_item"
-                | "struct_item"
-                | "enum_item"
-                | "const_item"
-                | "type_item"
-                | "service_item"
-                | "bundle_item"
-                | "layer_item"
-                | "trait_item"
-        ) && has_pub_visibility(child, src)
-        {
-            count += 1;
-        }
-    }
-    count
 }
 
 fn has_direct_token(node: Node<'_>, kind: &str) -> bool {

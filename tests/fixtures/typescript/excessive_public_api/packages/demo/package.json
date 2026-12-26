@@ -1,8 +1,0 @@
-{
-  "name": "demo-api",
-  "type": "module",
-  "arch": {
-    "role": "api",
-    "maxExports": 2
-  }
-}

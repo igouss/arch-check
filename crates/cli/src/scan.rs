@@ -3,8 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use arch_check_core::ir::{
-    AmbientAuthority, BloodConfig, ConfinedRule, EntryExports, FactKind, Language, RepoSnapshot,
-    Role, SourceFact, Unit,
+    AmbientAuthority, BloodConfig, ConfinedRule, FactKind, Language, RepoSnapshot, Role,
+    SourceFact, Unit,
 };
 use serde::Deserialize;
 
@@ -103,8 +103,6 @@ struct ArchTomlUnit {
     #[serde(default)]
     ffi_adr: Option<String>,
     #[serde(default)]
-    max_pub_items: Option<usize>,
-    #[serde(default)]
     prod_deps: Vec<String>,
     #[serde(default)]
     dev_deps: Vec<String>,
@@ -112,8 +110,6 @@ struct ArchTomlUnit {
     caps: Vec<String>,
     #[serde(default)]
     files: Vec<String>,
-    #[serde(default)]
-    entry: Vec<String>,
 }
 
 fn default_dot() -> String {
@@ -158,7 +154,6 @@ struct ArchMetaToml {
     contexts: Vec<String>,
     ffi_adr: Option<String>,
     no_std: Option<bool>,
-    max_pub_items: Option<usize>,
 }
 
 #[derive(Deserialize, Default)]
@@ -190,9 +185,6 @@ struct ArchMetaJson {
     contexts: Vec<String>,
     #[serde(alias = "ffiAdr")]
     ffi_adr: Option<String>,
-    #[serde(rename = "maxExports")]
-    max_exports: Option<usize>,
-    max_pub_items: Option<usize>,
 }
 
 pub fn load_ambient(root: &Path) -> Vec<AmbientAuthority> {
@@ -435,7 +427,6 @@ fn scan_rust_crates(
         );
 
         let mut facts = Vec::new();
-        let mut entry_exports = Vec::new();
         let mut src_test_files = Vec::new();
         let mut has_no_std = None;
         let mut has_extern_std = false;
@@ -457,17 +448,12 @@ fn scan_rust_crates(
                 &Language::Rust,
                 &rel,
                 &src,
-                is_lib,
                 unit_is_test,
                 external_extractors,
             );
             if is_lib {
                 has_no_std = Some(analysis.has_no_std);
                 has_extern_std = analysis.has_extern_std;
-                entry_exports.push(EntryExports {
-                    path: rel.clone(),
-                    count: analysis.export_count,
-                });
             }
             facts.extend(analysis.facts);
         }
@@ -484,7 +470,6 @@ fn scan_rust_crates(
             calls: arch.as_ref().and_then(|a| a.calls.clone()),
             contexts: arch.as_ref().map(|a| a.contexts.clone()).unwrap_or_default(),
             ffi_adr: arch.as_ref().and_then(|a| a.ffi_adr.clone()),
-            max_pub_items: arch.as_ref().and_then(|a| a.max_pub_items),
             prod_deps: resolve_cargo_dep_names(&parsed.dependencies),
             dev_deps: resolve_cargo_dep_names(&parsed.dev_dependencies),
             caps: Vec::new(),
@@ -499,7 +484,6 @@ fn scan_rust_crates(
             lib_path: lib_rs.exists().then(|| rel_posix(root, &lib_rs)),
             clippy_toml_path: Some(rel_posix(root, &clippy_path)),
             clippy_toml_content,
-            entry_exports,
             src_test_files,
             facts,
         });
@@ -518,16 +502,6 @@ fn is_ts_test_file(path: &Path) -> bool {
         return false;
     };
     is_ts_js_file(path) && (name.contains(".test.") || name.contains(".spec."))
-}
-
-fn is_ts_entry_file(src_dir: &Path, path: &Path) -> bool {
-    if path.parent() != Some(src_dir) {
-        return false;
-    }
-    matches!(
-        path.file_name().and_then(|n| n.to_str()),
-        Some("index.ts" | "index.tsx" | "index.mts" | "index.js" | "index.mjs")
-    )
 }
 
 fn scan_ts_packages(
@@ -582,7 +556,6 @@ fn scan_ts_packages(
         collect_files(&src_dir, &is_ts_js_file, &mut src_files);
 
         let mut facts = Vec::new();
-        let mut entry_exports = Vec::new();
         let mut src_test_files = Vec::new();
         let unit_is_test = role.is_some_and(Role::is_testing);
 
@@ -595,21 +568,13 @@ fn scan_ts_packages(
             let Ok(src) = fs::read_to_string(&file) else {
                 continue;
             };
-            let is_entry = is_ts_entry_file(&src_dir, &file);
             let analysis = extract::analyze_source(
                 &Language::TypeScript,
                 &rel,
                 &src,
-                is_entry,
                 unit_is_test || is_ts_test_file(&file),
                 external_extractors,
             );
-            if is_entry {
-                entry_exports.push(EntryExports {
-                    path: rel.clone(),
-                    count: analysis.export_count,
-                });
-            }
             facts.extend(analysis.facts);
         }
 
@@ -625,10 +590,6 @@ fn scan_ts_packages(
             calls: pkg.arch.as_ref().and_then(|a| a.calls.clone()),
             contexts: pkg.arch.as_ref().map(|a| a.contexts.clone()).unwrap_or_default(),
             ffi_adr: pkg.arch.as_ref().and_then(|a| a.ffi_adr.clone()),
-            max_pub_items: pkg
-                .arch
-                .as_ref()
-                .and_then(|a| a.max_exports.or(a.max_pub_items)),
             prod_deps,
             dev_deps: pkg.dev_dependencies.keys().cloned().collect(),
             caps: Vec::new(),
@@ -641,7 +602,6 @@ fn scan_ts_packages(
             lib_path: None,
             clippy_toml_path: None,
             clippy_toml_content: None,
-            entry_exports,
             src_test_files,
             facts,
         });
@@ -765,7 +725,6 @@ fn scan_arch_toml_and_blood(
             }
 
             let mut facts = Vec::new();
-            let mut entry_exports = Vec::new();
             let mut src_test_files = Vec::new();
             let mut has_no_std = None;
             let mut has_extern_std = false;
@@ -773,7 +732,6 @@ fn scan_arch_toml_and_blood(
             let unit_is_test = role.is_some_and(Role::is_testing);
 
             if is_tier0_file_unit {
-                let entry_set: BTreeSet<String> = spec.entry.iter().cloned().collect();
                 for rel_file in &spec.files {
                     let full = unit_dir.join(rel_file);
                     let mut target_files = Vec::new();
@@ -793,25 +751,15 @@ fn scan_arch_toml_and_blood(
                         let Ok(src) = fs::read_to_string(&f) else {
                             continue;
                         };
-                        let is_entry = entry_set.contains(rel_file)
-                            || entry_set.contains(&rel)
-                            || (entry_set.is_empty() && spec.files.len() == 1);
                         let analysis: FileAnalysis = extract::analyze_source(
                             &language,
                             &rel,
                             &src,
-                            is_entry,
                             unit_is_test,
                             external_extractors,
                         );
                         if !analysis.local_imports.is_empty() {
                             tier0_imports.push((unit_idx, rel.clone(), analysis.local_imports));
-                        }
-                        if is_entry {
-                            entry_exports.push(EntryExports {
-                                path: rel.clone(),
-                                count: analysis.export_count,
-                            });
                         }
                         facts.extend(analysis.facts);
                     }
@@ -838,29 +786,16 @@ fn scan_arch_toml_and_blood(
                     let Ok(src) = fs::read_to_string(&f) else {
                         continue;
                     };
-                    let is_entry = match language {
-                        Language::Blood => f == src_dir.join("lib.blood"),
-                        Language::Rust => f == src_dir.join("lib.rs"),
-                        Language::TypeScript => is_ts_entry_file(&src_dir, &f),
-                        Language::Custom(_) => spec.entry.iter().any(|e| rel.ends_with(e)),
-                    };
                     let analysis = extract::analyze_source(
                         &language,
                         &rel,
                         &src,
-                        is_entry,
                         unit_is_test,
                         external_extractors,
                     );
-                    if language == Language::Rust && is_entry {
+                    if language == Language::Rust && f == src_dir.join("lib.rs") {
                         has_no_std = Some(analysis.has_no_std);
                         has_extern_std = analysis.has_extern_std;
-                    }
-                    if is_entry {
-                        entry_exports.push(EntryExports {
-                            path: rel.clone(),
-                            count: analysis.export_count,
-                        });
                     }
                     facts.extend(analysis.facts);
                 }
@@ -878,7 +813,6 @@ fn scan_arch_toml_and_blood(
                 calls: spec.calls,
                 contexts: spec.contexts,
                 ffi_adr: spec.ffi_adr,
-                max_pub_items: spec.max_pub_items,
                 prod_deps,
                 dev_deps,
                 caps,
@@ -891,7 +825,6 @@ fn scan_arch_toml_and_blood(
                 lib_path: None,
                 clippy_toml_path: None,
                 clippy_toml_content: None,
-                entry_exports,
                 src_test_files,
                 facts,
             });
@@ -938,7 +871,6 @@ fn scan_arch_toml_and_blood(
                 calls: None,
                 contexts: Vec::new(),
                 ffi_adr: None,
-                max_pub_items: None,
                 prod_deps: parsed_pkg.prod_deps,
                 dev_deps: parsed_pkg.dev_deps,
                 caps: parsed_pkg.caps,
@@ -951,7 +883,6 @@ fn scan_arch_toml_and_blood(
                 lib_path: None,
                 clippy_toml_path: None,
                 clippy_toml_content: None,
-                entry_exports: Vec::new(),
                 src_test_files: Vec::new(),
                 facts: Vec::new(),
             });
@@ -1132,7 +1063,6 @@ fn scan_test_files(
             &language,
             &rel,
             &content,
-            false,
             true,
             external_extractors,
         );

@@ -20,7 +20,7 @@ const HOST_IMPORT_PREFIXES: &[&str] = &[
 
 const CONSOLE_MACROS: &[&str] = &["println", "eprintln", "print", "eprint", "dbg"];
 
-pub fn analyze(rel_path: &str, content: &str, is_entry: bool, is_test: bool) -> FileAnalysis {
+pub fn analyze(rel_path: &str, content: &str, is_test: bool) -> FileAnalysis {
     let mut analysis = FileAnalysis::default();
     let mut parser = Parser::new();
     if parser
@@ -34,10 +34,6 @@ pub fn analyze(rel_path: &str, content: &str, is_entry: bool, is_test: bool) -> 
     };
     let root = tree.root_node();
     let src = content.as_bytes();
-
-    if is_entry {
-        analysis.export_count = count_public_exports(root, src);
-    }
 
     let repo_anchors = if is_test {
         collect_repo_anchors(root, src)
@@ -317,100 +313,6 @@ fn check_rust_test_read_call(
             detail,
         });
     }
-}
-
-fn has_strict_pub_visibility(node: Node<'_>, src: &[u8]) -> bool {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == "visibility_modifier" {
-            return node_text(child, src).trim() == "pub";
-        }
-    }
-    false
-}
-
-fn count_use_tree_items(node: Node<'_>, src: &[u8]) -> usize {
-    match node.kind() {
-        "use_list" => {
-            let mut total = 0;
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                total += count_use_tree_items(child, src);
-            }
-            total
-        }
-        "scoped_use_list" => {
-            if let Some(list) = node.child_by_field_name("list") {
-                count_use_tree_items(list, src)
-            } else {
-                1
-            }
-        }
-        "use_as_clause" | "scoped_identifier" | "identifier" | "use_wildcard" => 1,
-        _ => {
-            let mut cursor = node.walk();
-            let mut found = 0;
-            for child in node.named_children(&mut cursor) {
-                found += count_use_tree_items(child, src);
-            }
-            if found == 0 && !node_text(node, src).trim().is_empty() {
-                1
-            } else {
-                found
-            }
-        }
-    }
-}
-
-fn count_public_exports(root: Node<'_>, src: &[u8]) -> usize {
-    let mut count = 0;
-    let mut cursor = root.walk();
-    let mut next_is_macro_export = false;
-
-    for child in root.children(&mut cursor) {
-        match child.kind() {
-            "attribute_item" => {
-                if node_text(child, src).contains("macro_export") {
-                    next_is_macro_export = true;
-                }
-            }
-            "macro_definition" => {
-                if next_is_macro_export {
-                    count += 1;
-                }
-                next_is_macro_export = false;
-            }
-            "use_declaration" => {
-                next_is_macro_export = false;
-                if has_strict_pub_visibility(child, src) {
-                    if let Some(arg) = child.child_by_field_name("argument") {
-                        count += count_use_tree_items(arg, src);
-                    } else {
-                        count += 1;
-                    }
-                }
-            }
-            "function_item"
-            | "struct_item"
-            | "enum_item"
-            | "trait_item"
-            | "type_item"
-            | "const_item"
-            | "static_item"
-            | "mod_item"
-            | "union_item" => {
-                next_is_macro_export = false;
-                if has_strict_pub_visibility(child, src) {
-                    count += 1;
-                }
-            }
-            "line_comment" | "block_comment" => {}
-            _ => {
-                next_is_macro_export = false;
-            }
-        }
-    }
-    count
 }
 
 fn collect_use_paths(node: Node<'_>, src: &[u8], prefix: &str, out: &mut Vec<String>) {

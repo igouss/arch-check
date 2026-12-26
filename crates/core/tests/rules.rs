@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 extern crate alloc;
 
 use arch_check_core::ir::{
-    AmbientAuthority, BloodConfig, ConfinedRule, EntryExports, FactKind, Language, RepoSnapshot,
-    Role, SourceFact, Unit,
+    AmbientAuthority, BloodConfig, ConfinedRule, FactKind, Language, RepoSnapshot, Role,
+    SourceFact, Unit,
 };
 use arch_check_core::{Lint, LintConfig, LintLevel, check_repo, lint_catalog, render_rust_ambient};
 
@@ -24,7 +24,6 @@ fn base_unit(name: &str, language: Language, role: Role) -> Unit {
         calls: None,
         contexts: Vec::new(),
         ffi_adr: None,
-        max_pub_items: None,
         prod_deps: Vec::new(),
         dev_deps: Vec::new(),
         caps: Vec::new(),
@@ -37,7 +36,6 @@ fn base_unit(name: &str, language: Language, role: Role) -> Unit {
         lib_path: Some(String::from("src/lib.rs")),
         clippy_toml_path: None,
         clippy_toml_content: None,
-        entry_exports: Vec::new(),
         src_test_files: Vec::new(),
         facts: Vec::new(),
     }
@@ -95,11 +93,6 @@ fn source_fact_lints_enforce_full_parity_regardless_of_language() {
         Language::Custom(String::from("python")),
     ] {
         let mut unit = base_unit("core", lang.clone(), Role::Domain);
-        unit.max_pub_items = Some(2);
-        unit.entry_exports = vec![EntryExports {
-            path: String::from("src/index"),
-            count: 3,
-        }];
         unit.facts = vec![
             SourceFact {
                 kind: FactKind::HostImport,
@@ -175,7 +168,6 @@ fn source_fact_lints_enforce_full_parity_regardless_of_language() {
             Lint::AsyncInDomain,
             Lint::SilentLintSuppression,
             Lint::CompatShim,
-            Lint::ExcessivePublicApi,
             Lint::UngrantedAmbientAuthority,
             Lint::TestReadsRepoFiles,
             Lint::ImplementationComment,
@@ -191,11 +183,6 @@ fn source_fact_lints_enforce_full_parity_regardless_of_language() {
 #[test]
 fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
     let mut unit = base_unit("core", Language::Rust, Role::Domain);
-    unit.max_pub_items = Some(1);
-    unit.entry_exports = vec![EntryExports {
-        path: String::from("src/lib.rs"),
-        count: 4,
-    }];
     unit.facts = vec![
         SourceFact {
             kind: FactKind::AsyncConstruct,
@@ -209,11 +196,17 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
             line: 3,
             detail: String::from("#[deprecated]"),
         },
+        SourceFact {
+            kind: FactKind::ImplComment,
+            path: String::from("src/lib.rs"),
+            line: 4,
+            detail: String::from("comment"),
+        },
     ];
 
     let mut cfg = LintConfig::default();
     assert!(cfg.apply("arch::purity", LintLevel::Allow).is_ok());
-    assert!(cfg.apply("excessive_public_api", LintLevel::Warn).is_ok());
+    assert!(cfg.apply("implementation_comment", LintLevel::Warn).is_ok());
     assert!(cfg.apply("unknown_lint", LintLevel::Deny).is_err());
 
     let repo = RepoSnapshot {
@@ -226,7 +219,7 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
     assert!(
         findings
             .iter()
-            .any(|f| f.lint == Lint::ExcessivePublicApi && f.level == LintLevel::Warn)
+            .any(|f| f.lint == Lint::ImplementationComment && f.level == LintLevel::Warn)
     );
     assert!(
         findings
@@ -243,7 +236,7 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
     assert!(
         promoted
             .iter()
-            .any(|f| f.lint == Lint::ExcessivePublicApi && f.level == LintLevel::Deny)
+            .any(|f| f.lint == Lint::ImplementationComment && f.level == LintLevel::Deny)
     );
 }
 
@@ -264,5 +257,5 @@ fn rust_ambient_renderer_excludes_granted_authorities() {
     let granted = render_rust_ambient("clock-adapter", &auths);
     assert!(!granted.contains("std::time::SystemTime::now"));
     assert!(!granted.contains("std::fs::File"));
-    assert_eq!(lint_catalog().len(), 20);
+    assert_eq!(lint_catalog().len(), 19);
 }

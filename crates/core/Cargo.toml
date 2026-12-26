@@ -10,7 +10,6 @@ workspace = true
 [package.metadata.arch]
 role = "domain"
 context = "arch-check"
-max_pub_items = 12
 
 [dependencies]
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }

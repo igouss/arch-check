@@ -9,7 +9,7 @@ const HOST_GLOBAL_OBJECTS: &[&str] = &["process", "window", "document"];
 const HOST_GLOBAL_CALLS: &[&str] = &["fetch", "setTimeout", "setInterval"];
 const AMBIENT_MEMBER_OBJECTS: &[&str] = &["Date", "performance", "Math", "crypto", "process"];
 
-pub fn analyze(rel_path: &str, content: &str, is_entry: bool, is_test: bool) -> FileAnalysis {
+pub fn analyze(rel_path: &str, content: &str, is_test: bool) -> FileAnalysis {
     let mut analysis = FileAnalysis::default();
     let mut parser = Parser::new();
     let is_tsx = rel_path.ends_with(".tsx") || rel_path.ends_with(".jsx");
@@ -26,10 +26,6 @@ pub fn analyze(rel_path: &str, content: &str, is_entry: bool, is_test: bool) -> 
     };
     let root = tree.root_node();
     let src = content.as_bytes();
-
-    if is_entry {
-        analysis.export_count = count_public_exports(root);
-    }
 
     let repo_anchors = if is_test {
         collect_repo_anchors(root, src)
@@ -286,43 +282,6 @@ fn check_ts_test_read_call(
             });
         }
     }
-}
-
-fn count_public_exports(root: Node<'_>) -> usize {
-    let mut count = 0;
-    let mut cursor = root.walk();
-    for child in root.children(&mut cursor) {
-        if child.kind() != "export_statement" {
-            continue;
-        }
-        let mut inner = child.walk();
-        let mut counted = false;
-        for part in child.children(&mut inner) {
-            if part.kind() == "export_clause" {
-                let mut spec_cursor = part.walk();
-                for spec in part.children(&mut spec_cursor) {
-                    if spec.kind() == "export_specifier" {
-                        count += 1;
-                    }
-                }
-                counted = true;
-            } else if matches!(part.kind(), "lexical_declaration" | "variable_declaration") {
-                let mut decl_cursor = part.walk();
-                let mut vars = 0;
-                for decl in part.children(&mut decl_cursor) {
-                    if decl.kind() == "variable_declarator" {
-                        vars += 1;
-                    }
-                }
-                count += vars.max(1);
-                counted = true;
-            }
-        }
-        if !counted {
-            count += 1;
-        }
-    }
-    count
 }
 
 fn record_import_specifier(spec: &str, line: usize, rel_path: &str, out: &mut FileAnalysis) {

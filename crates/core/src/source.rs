@@ -6,8 +6,6 @@ use crate::ambient::render_rust_ambient;
 use crate::ir::{AmbientAuthority, FactKind, Language, RepoSnapshot, Role, SourceFact, Unit};
 use crate::rules::{Finding, Lint, LintLevel};
 
-pub const DEFAULT_MAX_PUB_ITEMS: usize = 12;
-
 pub fn check_sources(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
     for unit in &repo.units {
         let Some(role) = unit.role else {
@@ -108,24 +106,6 @@ fn check_unit_purity_and_surface(unit: &Unit, role: Role, findings: &mut Vec<Fin
                     "Move domain/kit tests out of `src/` into the unit's `tests/` directory.",
                 ),
             });
-        }
-    }
-
-    if role.is_api_budgeted() {
-        let limit = unit.max_pub_items.unwrap_or(DEFAULT_MAX_PUB_ITEMS);
-        for entry in &unit.entry_exports {
-            if entry.count > limit {
-                findings.push(Finding {
-                    lint: Lint::ExcessivePublicApi,
-                    level: LintLevel::Deny,
-                    path: entry.path.clone(),
-                    line: None,
-                    message: format!(
-                        "Public API exceeds limit ({} > {limit}); keep internals private and expose only a minimal public boundary.",
-                        entry.count
-                    ),
-                });
-            }
         }
     }
 }

@@ -18,7 +18,6 @@ pub struct ExternalExtractor {
 struct ExtractorInput<'a> {
     path: &'a str,
     content: &'a str,
-    is_entry: bool,
     is_test: bool,
 }
 
@@ -26,15 +25,12 @@ struct ExtractorInput<'a> {
 struct ExtractorOutput {
     #[serde(default)]
     facts: Vec<SourceFact>,
-    #[serde(default)]
-    export_count: usize,
 }
 
 pub fn run_extractor(
     extractor: &ExternalExtractor,
     rel_path: &str,
     content: &str,
-    is_entry: bool,
     is_test: bool,
 ) -> FileAnalysis {
     let Some((program, args)) = extractor.command.split_first() else {
@@ -43,7 +39,6 @@ pub fn run_extractor(
     let Ok(payload) = serde_json::to_vec(&ExtractorInput {
         path: rel_path,
         content,
-        is_entry,
         is_test,
     }) else {
         return FileAnalysis::default();
@@ -70,7 +65,6 @@ pub fn run_extractor(
     FileAnalysis {
         facts: parsed.facts,
         local_imports: Vec::new(),
-        export_count: parsed.export_count,
         has_no_std: false,
         has_extern_std: false,
     }

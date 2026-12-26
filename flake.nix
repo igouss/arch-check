@@ -29,7 +29,7 @@
         let
           arch-check = pkgs.rustPlatform.buildRustPackage {
             pname = "arch-check";
-            version = "0.5.0";
+            version = "0.6.0";
             src = self;
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [
