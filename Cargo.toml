@@ -2,7 +2,6 @@
 resolver = "3"
 members = [
     "crates/core",
-    "crates/tree-sitter-blood",
     "crates/cli",
 ]
 
@@ -12,7 +11,7 @@ version = "0.6.0"
 publish = false
 
 [workspace.lints.rust]
-unsafe_code = "deny"
+unsafe_code = "forbid"
 dead_code = "deny"
 deprecated = "deny"
 unreachable_code = "deny"
@@ -23,3 +22,6 @@ wildcard_enum_match_arm = "deny"
 match_wildcard_for_single_variants = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
+disallowed_types = "deny"
+disallowed_methods = "deny"
+disallowed_macros = "deny"

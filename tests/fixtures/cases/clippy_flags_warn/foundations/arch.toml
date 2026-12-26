@@ -1,0 +1,10 @@
+[lints]
+unlisted_domain_dep = "warn"
+
+[[unit]]
+name = "core"
+path = "."
+language = "typescript"
+role = "domain"
+files = ["src/core.ts"]
+prod_deps = ["axios"]

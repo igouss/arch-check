@@ -1,5 +1,0 @@
-[[authority]]
-name = "wall-clock"
-paths = ["std::time::SystemTime::now"]
-types = []
-granted = []

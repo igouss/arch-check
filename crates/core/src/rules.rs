@@ -7,26 +7,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LintGroup {
-    Purity,
-    Safety,
     Structure,
-    Hygiene,
-    Boundaries,
     Dependencies,
-    Authority,
 }
 
 impl LintGroup {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Purity => "purity",
-            Self::Safety => "safety",
             Self::Structure => "structure",
-            Self::Hygiene => "hygiene",
-            Self::Boundaries => "boundaries",
             Self::Dependencies => "dependencies",
-            Self::Authority => "authority",
         }
     }
 
@@ -34,13 +24,8 @@ impl LintGroup {
     pub fn parse(raw: &str) -> Option<Self> {
         let norm = raw.trim().strip_prefix("arch::").unwrap_or(raw.trim());
         match norm {
-            "purity" => Some(Self::Purity),
-            "safety" => Some(Self::Safety),
             "structure" => Some(Self::Structure),
-            "hygiene" => Some(Self::Hygiene),
-            "boundaries" => Some(Self::Boundaries),
             "dependencies" => Some(Self::Dependencies),
-            "authority" => Some(Self::Authority),
             _ => None,
         }
     }
@@ -99,98 +84,42 @@ impl fmt::Display for LintLevel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Lint {
-    ImpureCore,
-    UnsafeEscape,
     MissingUnitMetadata,
-    ConsoleOutputInCore,
-    AsyncInDomain,
     InlineCoreTests,
-    SilentLintSuppression,
-    CompatShim,
     ForbiddenWorkspaceDep,
     UnlistedDomainDep,
     CyclicDependency,
     TestDepInProd,
-    LeakedConfinedDep,
-    MissingAdapterMetadata,
-    CrossQuantumSyncCall,
-    UngrantedAmbientAuthority,
-    MissingNegativeFixture,
-    TestReadsRepoFiles,
-    ImplementationComment,
 }
 
 impl Lint {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::ImpureCore => "impure_core",
-            Self::UnsafeEscape => "unsafe_escape",
             Self::MissingUnitMetadata => "missing_unit_metadata",
-            Self::ConsoleOutputInCore => "console_output_in_core",
-            Self::AsyncInDomain => "async_in_domain",
             Self::InlineCoreTests => "inline_core_tests",
-            Self::SilentLintSuppression => "silent_lint_suppression",
-            Self::CompatShim => "compat_shim",
             Self::ForbiddenWorkspaceDep => "forbidden_workspace_dep",
             Self::UnlistedDomainDep => "unlisted_domain_dep",
             Self::CyclicDependency => "cyclic_dependency",
             Self::TestDepInProd => "test_dep_in_prod",
-            Self::LeakedConfinedDep => "leaked_confined_dep",
-            Self::MissingAdapterMetadata => "missing_adapter_metadata",
-            Self::CrossQuantumSyncCall => "cross_quantum_sync_call",
-            Self::UngrantedAmbientAuthority => "ungranted_ambient_authority",
-            Self::MissingNegativeFixture => "missing_negative_fixture",
-            Self::TestReadsRepoFiles => "test_reads_repo_files",
-            Self::ImplementationComment => "implementation_comment",
         }
     }
 
     #[must_use]
     pub const fn group(self) -> LintGroup {
-        match self {
-            Self::ImpureCore | Self::ConsoleOutputInCore | Self::AsyncInDomain => LintGroup::Purity,
-            Self::UnsafeEscape => LintGroup::Safety,
-            Self::MissingUnitMetadata | Self::InlineCoreTests | Self::TestReadsRepoFiles => {
-                LintGroup::Structure
-            }
-            Self::SilentLintSuppression
-            | Self::CompatShim
-            | Self::MissingNegativeFixture
-            | Self::ImplementationComment => LintGroup::Hygiene,
-            Self::MissingAdapterMetadata | Self::CrossQuantumSyncCall => LintGroup::Boundaries,
-            Self::ForbiddenWorkspaceDep
-            | Self::UnlistedDomainDep
-            | Self::CyclicDependency
-            | Self::TestDepInProd
-            | Self::LeakedConfinedDep => LintGroup::Dependencies,
-            Self::UngrantedAmbientAuthority => LintGroup::Authority,
-        }
+        lint_info(self).group
     }
 
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         let norm = raw.trim().strip_prefix("arch::").unwrap_or(raw.trim());
         match norm {
-            "impure_core" => Some(Self::ImpureCore),
-            "unsafe_escape" => Some(Self::UnsafeEscape),
             "missing_unit_metadata" => Some(Self::MissingUnitMetadata),
-            "console_output_in_core" => Some(Self::ConsoleOutputInCore),
-            "async_in_domain" => Some(Self::AsyncInDomain),
             "inline_core_tests" => Some(Self::InlineCoreTests),
-            "silent_lint_suppression" => Some(Self::SilentLintSuppression),
-            "compat_shim" => Some(Self::CompatShim),
             "forbidden_workspace_dep" => Some(Self::ForbiddenWorkspaceDep),
             "unlisted_domain_dep" => Some(Self::UnlistedDomainDep),
             "cyclic_dependency" => Some(Self::CyclicDependency),
             "test_dep_in_prod" => Some(Self::TestDepInProd),
-            "leaked_confined_dep" => Some(Self::LeakedConfinedDep),
-            "missing_adapter_metadata" => Some(Self::MissingAdapterMetadata),
-            "cross_quantum_sync_call" => Some(Self::CrossQuantumSyncCall),
-            "ungranted_ambient_authority" => Some(Self::UngrantedAmbientAuthority),
-            "missing_negative_fixture" => Some(Self::MissingNegativeFixture),
-            "test_reads_repo_files" => Some(Self::TestReadsRepoFiles),
-            "implementation_comment" => Some(Self::ImplementationComment),
             _ => None,
         }
     }
@@ -272,26 +201,14 @@ impl LintConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Enforcement {
-    Universal,
     Graph,
-    Ast,
-    AstAndCompiler,
-    GraphAndAst,
-    GraphAndCompiler,
-    Plugin,
 }
 
 impl Enforcement {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Universal => "universal",
             Self::Graph => "graph",
-            Self::Ast => "ast",
-            Self::AstAndCompiler => "ast+compiler",
-            Self::GraphAndAst => "graph+ast",
-            Self::GraphAndCompiler => "graph+compiler",
-            Self::Plugin => "plugin",
         }
     }
 }
@@ -306,8 +223,6 @@ pub struct LintInfo {
     pub how_to_fix: &'static str,
     pub rust: Enforcement,
     pub typescript: Enforcement,
-    pub blood: Enforcement,
-    pub generic: Enforcement,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -337,263 +252,94 @@ impl fmt::Display for Finding {
     }
 }
 
-const CATALOG: [LintInfo; 19] = [
-    LintInfo {
-        lint: Lint::ImpureCore,
-        group: LintGroup::Purity,
-        default_level: LintLevel::Deny,
-        summary: "Pure hostless domain/api/kit core (no host imports, host globals, std, or non-empty caps)",
-        why: "Host I/O, clocks, randomness, and OS bindings in core logic break determinism, offline testing, and portability.",
-        how_to_fix: "Move I/O behind a port interface, keep Rust core `#![no_std]`, and keep Blood core `caps: []`.",
-        rust: Enforcement::AstAndCompiler,
-        typescript: Enforcement::Ast,
-        blood: Enforcement::GraphAndAst,
-        generic: Enforcement::Plugin,
-    },
-    LintInfo {
-        lint: Lint::UnsafeEscape,
-        group: LintGroup::Safety,
-        default_level: LintLevel::Deny,
-        summary: "No unsafe or unsound type escapes (`unsafe`, `any`, `ffi`) outside exempted non-core adapters",
-        why: "Unsafe blocks, `any`, and raw FFI undermine memory/type safety unless confined to a dedicated boundary adapter.",
-        how_to_fix: "Replace with safe concrete types, or isolate unavoidable FFI in a non-core adapter declaring `ffi_adr`.",
-        rust: Enforcement::AstAndCompiler,
-        typescript: Enforcement::AstAndCompiler,
-        blood: Enforcement::AstAndCompiler,
-        generic: Enforcement::Plugin,
-    },
-    LintInfo {
-        lint: Lint::MissingUnitMetadata,
-        group: LintGroup::Structure,
-        default_level: LintLevel::Deny,
-        summary: "Explicit unit role metadata and required language toolchain configuration",
-        why: "Unclassified units bypass dependency-direction and purity checks silently.",
-        how_to_fix: "Declare a valid `role` in Cargo.toml, package.json, or `foundations/arch.toml`, plus required lint/tsconfig files.",
-        rust: Enforcement::Graph,
-        typescript: Enforcement::Graph,
-        blood: Enforcement::Graph,
-        generic: Enforcement::Graph,
-    },
-    LintInfo {
-        lint: Lint::ConsoleOutputInCore,
-        group: LintGroup::Purity,
-        default_level: LintLevel::Deny,
-        summary: "No stdout/stderr/console output in domain/api/kit/ports/app",
-        why: "Direct stdio writes create hidden side effects and pollute library/service output streams.",
-        how_to_fix: "Return structured values/events and emit telemetry or logs in outer adapters/entry.",
-        rust: Enforcement::AstAndCompiler,
-        typescript: Enforcement::AstAndCompiler,
-        blood: Enforcement::Ast,
-        generic: Enforcement::Plugin,
-    },
-    LintInfo {
-        lint: Lint::AsyncInDomain,
-        group: LintGroup::Purity,
-        default_level: LintLevel::Deny,
-        summary: "Domain stays synchronous (no async/await/Promise/spawn)",
-        why: "Synchronous state transitions remain deterministic, fast to test, and free of runtime scheduling hazards.",
-        how_to_fix: "Keep domain decisions synchronous and orchestrate async I/O in `ports` or `app`.",
-        rust: Enforcement::Ast,
-        typescript: Enforcement::Ast,
-        blood: Enforcement::Ast,
-        generic: Enforcement::Plugin,
-    },
-    LintInfo {
-        lint: Lint::InlineCoreTests,
-        group: LintGroup::Structure,
-        default_level: LintLevel::Deny,
-        summary: "Domain/kit tests live outside `src/` (in external `tests/`)",
-        why: "External tests exercise only the public API boundary, keeping internal refactors free of test breakage.",
-        how_to_fix: "Move unit/behavior tests out of `src/` into the unit's `tests/` directory.",
-        rust: Enforcement::GraphAndAst,
-        typescript: Enforcement::Graph,
-        blood: Enforcement::GraphAndAst,
-        generic: Enforcement::Graph,
-    },
-    LintInfo {
-        lint: Lint::SilentLintSuppression,
-        group: LintGroup::Hygiene,
-        default_level: LintLevel::Deny,
-        summary: "No silent lint or type suppressions in domain/api/kit `src/`",
-        why: "Inline suppressions (`#[allow(...)]`, `@ts-ignore`, `biome-ignore`) hide defects and erode mechanical guarantees.",
-        how_to_fix: "Fix the underlying code issue or deliberately relax the rule in project configuration.",
-        rust: Enforcement::Ast,
-        typescript: Enforcement::Ast,
-        blood: Enforcement::Ast,
-        generic: Enforcement::Plugin,
-    },
-    LintInfo {
-        lint: Lint::CompatShim,
-        group: LintGroup::Hygiene,
-        default_level: LintLevel::Deny,
-        summary: "No deprecation or backward-compatibility shims (`#[deprecated]`, `@deprecated`, `TODO(compat)`)",
-        why: "Leaving dead compatibility aliases accumulates stale paths that confuse both humans and agents.",
-        how_to_fix: "Refactor callers directly and delete obsolete symbols.",
-        rust: Enforcement::Ast,
-        typescript: Enforcement::Ast,
-        blood: Enforcement::Ast,
-        generic: Enforcement::Plugin,
-    },
-    LintInfo {
-        lint: Lint::ForbiddenWorkspaceDep,
-        group: LintGroup::Dependencies,
-        default_level: LintLevel::Deny,
-        summary: "Workspace dependencies obey the role matrix and cross-context isolation",
-        why: "Inward dependency direction prevents domain logic from coupling to adapters, app shells, or peer domains.",
-        how_to_fix: "Invert the dependency through a port interface or depend on the peer context's `api` unit.",
-        rust: Enforcement::Graph,
-        typescript: Enforcement::Graph,
-        blood: Enforcement::Graph,
-        generic: Enforcement::Graph,
-    },
-    LintInfo {
-        lint: Lint::UnlistedDomainDep,
-        group: LintGroup::Dependencies,
-        default_level: LintLevel::Deny,
-        summary: "External domain/api/kit dependencies are allow-listed in `foundations/domain-deps.txt`",
-        why: "Unvetted third-party crates/packages in pure core pull in transitive host I/O and supply-chain risk.",
-        how_to_fix: "Move the dependency to an adapter, or explicitly allow-list it in `foundations/domain-deps.txt`.",
-        rust: Enforcement::Graph,
-        typescript: Enforcement::Graph,
-        blood: Enforcement::Graph,
-        generic: Enforcement::Graph,
-    },
-    LintInfo {
-        lint: Lint::CyclicDependency,
-        group: LintGroup::Dependencies,
-        default_level: LintLevel::Deny,
-        summary: "Workspace and Tier-0 dependency graph is strictly acyclic",
-        why: "Dependency cycles prevent independent compilation, layering, and clean extraction.",
-        how_to_fix: "Extract shared types into `kit`/`api` or invert one edge through a port.",
-        rust: Enforcement::Graph,
-        typescript: Enforcement::Graph,
-        blood: Enforcement::Graph,
-        generic: Enforcement::Graph,
-    },
-    LintInfo {
-        lint: Lint::TestDepInProd,
-        group: LintGroup::Dependencies,
-        default_level: LintLevel::Deny,
-        summary: "Testing units (`kit-testing`, `test`) stay in dev-dependencies",
-        why: "Shipping test harnesses or fakes in production dependencies bloats binaries and risks test-only shortcuts in prod.",
-        how_to_fix: "Move testing units from `dependencies` to `dev-dependencies`.",
-        rust: Enforcement::Graph,
-        typescript: Enforcement::Graph,
-        blood: Enforcement::Graph,
-        generic: Enforcement::Graph,
-    },
-    LintInfo {
-        lint: Lint::LeakedConfinedDep,
-        group: LintGroup::Dependencies,
-        default_level: LintLevel::Deny,
-        summary: "Vendor dependencies listed in `foundations/confined.toml` stay in their designated adapter",
-        why: "Confining vendor SDKs/drivers to one adapter makes them swappable without touching domain or app code.",
-        how_to_fix: "Remove the vendor dependency and route through the designated adapter's port.",
-        rust: Enforcement::Graph,
-        typescript: Enforcement::Graph,
-        blood: Enforcement::Graph,
-        generic: Enforcement::Graph,
-    },
-    LintInfo {
-        lint: Lint::MissingAdapterMetadata,
-        group: LintGroup::Boundaries,
-        default_level: LintLevel::Deny,
-        summary: "Driven adapters declare `port = \"<ctx>::<Port>\"` (and `calls` for cross-context app deps)",
-        why: "Explicit port and cross-context call declarations keep quantum boundaries auditable.",
-        how_to_fix: "Declare `port = \"<ctx>::<Port>\"` (and `calls = \"<target_ctx>\"` when calling another context's app).",
-        rust: Enforcement::Graph,
-        typescript: Enforcement::Graph,
-        blood: Enforcement::Graph,
-        generic: Enforcement::Graph,
-    },
-    LintInfo {
-        lint: Lint::CrossQuantumSyncCall,
-        group: LintGroup::Boundaries,
-        default_level: LintLevel::Deny,
-        summary: "Synchronous cross-context calls stay inside one entry quantum's `contexts`",
-        why: "Synchronous calls across independently deployed quanta introduce hidden distributed coupling.",
-        how_to_fix: "List both contexts in the same `entry` quantum's `contexts`, or switch to asynchronous published facts.",
-        rust: Enforcement::Graph,
-        typescript: Enforcement::Graph,
-        blood: Enforcement::Graph,
-        generic: Enforcement::Graph,
-    },
-    LintInfo {
-        lint: Lint::UngrantedAmbientAuthority,
-        group: LintGroup::Authority,
-        default_level: LintLevel::Deny,
-        summary: "Ambient host authority is granted in `foundations/ambient.toml` (and synced to clippy/caps)",
-        why: "Confining clocks, RNG, env, filesystem, and network authority enforces least privilege and deterministic testing.",
-        how_to_fix: "Inject the capability via a port or grant it explicitly in `foundations/ambient.toml` and run `arch-check ambient`.",
-        rust: Enforcement::AstAndCompiler,
-        typescript: Enforcement::Ast,
-        blood: Enforcement::GraphAndCompiler,
-        generic: Enforcement::Plugin,
-    },
-    LintInfo {
-        lint: Lint::MissingNegativeFixture,
-        group: LintGroup::Hygiene,
-        default_level: LintLevel::Deny,
-        summary: "Negative fixtures prove every custom lint fails with its expected lint name",
-        why: "An untested lint can silently stop catching violations after refactors.",
-        how_to_fix: "Add or fix a negative fixture directory named after the lint under `tests/fixtures/`.",
-        rust: Enforcement::Universal,
-        typescript: Enforcement::Universal,
-        blood: Enforcement::Universal,
-        generic: Enforcement::Universal,
-    },
-    LintInfo {
-        lint: Lint::TestReadsRepoFiles,
-        group: LintGroup::Structure,
-        default_level: LintLevel::Deny,
-        summary: "Tests never read committed repo files outside `fixtures/` and temp dirs",
-        why: "Tests that read source code, manifests, or docs couple verification to file layout and implementation details instead of observable behavior.",
-        how_to_fix: "Test behavior through the public API using in-memory inputs, `fixtures/`, or temp directories; move structural checks into `arch-check`.",
-        rust: Enforcement::Ast,
-        typescript: Enforcement::Ast,
-        blood: Enforcement::Ast,
-        generic: Enforcement::Plugin,
-    },
-    LintInfo {
-        lint: Lint::ImplementationComment,
-        group: LintGroup::Hygiene,
-        default_level: LintLevel::Deny,
-        summary: "No implementation comments (`//`, `/* */`) in `src/` or `tests/`; keep doc comments (`///`, `//!`, `/** */`) and `covers:` annotations",
-        why: "Inline implementation comments drift from code and obscure intent that should be expressed directly through clear naming, types, and structure.",
-        how_to_fix: "Delete the implementation comment (or extract a well-named helper/type); public doc comments (`///`, `//!`, `/** */`) and test `covers:` lines remain allowed.",
-        rust: Enforcement::Ast,
-        typescript: Enforcement::Ast,
-        blood: Enforcement::Ast,
-        generic: Enforcement::Plugin,
-    },
+const MISSING_UNIT_METADATA: LintInfo = LintInfo {
+    lint: Lint::MissingUnitMetadata,
+    group: LintGroup::Structure,
+    default_level: LintLevel::Deny,
+    summary: "Explicit unit role metadata and required language toolchain configuration",
+    why: "Unclassified units bypass dependency-direction and native static-analysis checks silently.",
+    how_to_fix: "Declare a valid `role` in Cargo.toml, package.json, or `foundations/arch.toml`, plus required `[lints]` / `tsconfig.json` config.",
+    rust: Enforcement::Graph,
+    typescript: Enforcement::Graph,
+};
+
+const INLINE_CORE_TESTS: LintInfo = LintInfo {
+    lint: Lint::InlineCoreTests,
+    group: LintGroup::Structure,
+    default_level: LintLevel::Deny,
+    summary: "Domain/kit test files live outside `src/` (in external `tests/`)",
+    why: "External tests exercise only the public API boundary, keeping internal refactors free of test breakage.",
+    how_to_fix: "Move test files out of `src/` into the unit's `tests/` directory.",
+    rust: Enforcement::Graph,
+    typescript: Enforcement::Graph,
+};
+
+const FORBIDDEN_WORKSPACE_DEP: LintInfo = LintInfo {
+    lint: Lint::ForbiddenWorkspaceDep,
+    group: LintGroup::Dependencies,
+    default_level: LintLevel::Deny,
+    summary: "Workspace dependencies obey the role matrix and cross-context isolation",
+    why: "Inward dependency direction prevents domain logic from coupling to outer layers or peer domains.",
+    how_to_fix: "Invert the dependency through an interface or depend on the peer context's `api` unit.",
+    rust: Enforcement::Graph,
+    typescript: Enforcement::Graph,
+};
+
+const UNLISTED_DOMAIN_DEP: LintInfo = LintInfo {
+    lint: Lint::UnlistedDomainDep,
+    group: LintGroup::Dependencies,
+    default_level: LintLevel::Deny,
+    summary: "External domain/api/kit dependencies are allow-listed in `foundations/domain-deps.txt`",
+    why: "Unvetted third-party crates/packages in pure core pull in transitive host I/O and supply-chain risk.",
+    how_to_fix: "Move the dependency to `app`/`entry`, or explicitly allow-list it in `foundations/domain-deps.txt`.",
+    rust: Enforcement::Graph,
+    typescript: Enforcement::Graph,
+};
+
+const CYCLIC_DEPENDENCY: LintInfo = LintInfo {
+    lint: Lint::CyclicDependency,
+    group: LintGroup::Dependencies,
+    default_level: LintLevel::Deny,
+    summary: "Workspace unit dependency graph is strictly acyclic",
+    why: "Dependency cycles prevent independent compilation, layering, and clean extraction.",
+    how_to_fix: "Extract shared types into `kit`/`api` or invert one edge.",
+    rust: Enforcement::Graph,
+    typescript: Enforcement::Graph,
+};
+
+const TEST_DEP_IN_PROD: LintInfo = LintInfo {
+    lint: Lint::TestDepInProd,
+    group: LintGroup::Dependencies,
+    default_level: LintLevel::Deny,
+    summary: "Testing units (`test`) stay in dev-dependencies",
+    why: "Shipping test harnesses or fakes in production dependencies bloats binaries and risks test-only shortcuts in prod.",
+    how_to_fix: "Move testing units from `dependencies` to `dev-dependencies`.",
+    rust: Enforcement::Graph,
+    typescript: Enforcement::Graph,
+};
+
+const CATALOG: &[LintInfo] = &[
+    MISSING_UNIT_METADATA,
+    INLINE_CORE_TESTS,
+    FORBIDDEN_WORKSPACE_DEP,
+    UNLISTED_DOMAIN_DEP,
+    CYCLIC_DEPENDENCY,
+    TEST_DEP_IN_PROD,
 ];
 
 #[must_use]
 pub const fn lint_catalog() -> &'static [LintInfo] {
-    &CATALOG
+    CATALOG
 }
 
 #[must_use]
 pub const fn lint_info(lint: Lint) -> &'static LintInfo {
     match lint {
-        Lint::ImpureCore => &CATALOG[0],
-        Lint::UnsafeEscape => &CATALOG[1],
-        Lint::MissingUnitMetadata => &CATALOG[2],
-        Lint::ConsoleOutputInCore => &CATALOG[3],
-        Lint::AsyncInDomain => &CATALOG[4],
-        Lint::InlineCoreTests => &CATALOG[5],
-        Lint::SilentLintSuppression => &CATALOG[6],
-        Lint::CompatShim => &CATALOG[7],
-        Lint::ForbiddenWorkspaceDep => &CATALOG[8],
-        Lint::UnlistedDomainDep => &CATALOG[9],
-        Lint::CyclicDependency => &CATALOG[10],
-        Lint::TestDepInProd => &CATALOG[11],
-        Lint::LeakedConfinedDep => &CATALOG[12],
-        Lint::MissingAdapterMetadata => &CATALOG[13],
-        Lint::CrossQuantumSyncCall => &CATALOG[14],
-        Lint::UngrantedAmbientAuthority => &CATALOG[15],
-        Lint::MissingNegativeFixture => &CATALOG[16],
-        Lint::TestReadsRepoFiles => &CATALOG[17],
-        Lint::ImplementationComment => &CATALOG[18],
+        Lint::MissingUnitMetadata => &MISSING_UNIT_METADATA,
+        Lint::InlineCoreTests => &INLINE_CORE_TESTS,
+        Lint::ForbiddenWorkspaceDep => &FORBIDDEN_WORKSPACE_DEP,
+        Lint::UnlistedDomainDep => &UNLISTED_DOMAIN_DEP,
+        Lint::CyclicDependency => &CYCLIC_DEPENDENCY,
+        Lint::TestDepInProd => &TEST_DEP_IN_PROD,
     }
 }

@@ -1,7 +1,0 @@
-{
-  "name": "pg-store",
-  "type": "module",
-  "arch": {
-    "role": "adapter-driven"
-  }
-}

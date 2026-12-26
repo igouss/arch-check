@@ -1,5 +1,5 @@
 {
-  description = "Polyglot architectural fitness-function checker (Rust, TypeScript, Blood, and extensible to any language)";
+  description = "Polyglot architectural fitness-function checker (Rust, TypeScript, and Tier-0 repos)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

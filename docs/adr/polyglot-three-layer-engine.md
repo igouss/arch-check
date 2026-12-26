@@ -1,27 +1,25 @@
-# Polyglot Three-Layer Fitness Engine
+# Polyglot Manifest Graph + Native Static Analysis
 
 - **Status:** Proposed
 - **Date:** 2026-12-26
-- **Context:** Per-language template checkers drift across languages and cannot enforce rules uniformly on Tier-0 flat repos or polyglot workspaces.
+- **Context:** Reimplementing source-level static analysis with custom AST walkers duplicates mature, type-aware Rust and TypeScript tooling while drifting from language semantics.
 
 ## Decision
 
-Split `arch-check` into three layers with project-agnostic, Clippy-style lint names (`arch::<lint>`), lint groups, and `deny`/`warn`/`allow` levels:
+Split architectural enforcement cleanly between a minimal polyglot graph checker and native language static analysis tools:
 
-1. **Universal Core (`crates/core`):** Evaluates dependency-graph, boundary, structure, purity, safety, hygiene, and ambient-authority lints once over a normalized source/manifest IR (operating strictly on code, never documentation).
-2. **Language Fact Extractors (`crates/cli`):** Extract manifest metadata and AST/CST facts via Tree-sitter grammars plus an external extractor hook for any additional language.
-3. **Native Toolchain Contract:** Compiler-only invariants remain enforced by each language's native compiler; `arch-check list` and `arch-check explain` report exact enforcement layers.
+1. **Universal Graph Core (`crates/core`):** Evaluates workspace structure and role-matrix dependency lints (`structure`, `dependencies`) once over a normalized manifest IR with Clippy-style `deny`/`warn`/`allow` levels.
+2. **Manifest & Structure Scanners (`crates/cli`):** Parse `Cargo.toml`, `package.json`, `foundations/arch.toml`, and `foundations/domain-deps.txt` with real parsers (`toml`, `serde_json`) — zero custom source-code AST scraping.
+3. **Native Static Analysis Contract:** Source-level invariants (purity, safety, suppressions, disallowed APIs/subprocesses/test I/O, module cycles) are enforced directly by native tools (`rustc`, `clippy` + `clippy.toml`, `cargo-deny` for Rust; `tsc`, `biome`, `dependency-cruiser` for TypeScript).
 
 ## Revisit When
 
-- A language requires whole-program type resolution for a lint that neither Tree-sitter nor its native compiler can enforce.
-- Anomaly publishes an official `tree-sitter-blood` crate on crates.io — replace `crates/tree-sitter-blood` per [`adr:vendored-blood-tree-sitter-ffi`](vendored-blood-tree-sitter-ffi.md).
+- A cross-language architectural invariant cannot be expressed in either workspace manifests or native Rust/TypeScript static analysis tools.
 
 ## Trade-offs
 
-| Dimension | Polyglot CLI + Extractors (Chosen) | Per-Language Checkers | Separate Off-the-Shelf Linters |
+| Dimension | Manifest Graph + Native Tools (Chosen) | Custom Tree-sitter Extractors | Per-Language Ad-hoc Scripts |
 | :--- | :--- | :--- | :--- |
-| Cross-language parity | Single pure lint engine | Chronic drift | Fragmented; no shared role IR |
-| Adding a language | Add manifest + AST extractor | Rewrite all rules | Per-repo tool glue |
-| Tier-0 & polyglot repos | First-class via `foundations/arch.toml` | Custom scripts | Ad-hoc wrappers |
-| Type-level proofs | Delegated to Layer 3 compilers | Direct compiler APIs | Delegated to compilers |
+| Type & macro accuracy | Full compiler/linter fidelity | Syntactic approximations only | Fragile |
+| Maintenance surface | Minimal pure-Rust manifest scanner | Thousands of lines of AST rules | Chronic drift across repos |
+| Cross-language role graph | Single pure `#![no_std]` engine | Single engine | Duplicated per language |

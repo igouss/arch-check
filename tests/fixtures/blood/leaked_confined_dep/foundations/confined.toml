@@ -1,3 +1,0 @@
-[[confined]]
-pattern = "pg-*"
-adapter = "packages/pg"
