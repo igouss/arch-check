@@ -1,0 +1,21 @@
+pre-commit:
+  piped: true
+  jobs:
+    - name: clippy
+      run: cargo clippy --workspace --all-targets -- -D warnings
+    - name: self-check
+      run: cargo run -p arch-check -- check .
+    - name: parity-fixtures
+      run: cargo run -p arch-check -- fixtures tests/fixtures
+
+pre-push:
+  piped: true
+  jobs:
+    - name: clippy
+      run: cargo clippy --workspace --all-targets -- -D warnings
+    - name: self-check
+      run: cargo run -p arch-check -- check .
+    - name: parity-fixtures
+      run: cargo run -p arch-check -- fixtures tests/fixtures
+    - name: test
+      run: cargo test --workspace
