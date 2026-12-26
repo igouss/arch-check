@@ -40,16 +40,6 @@ pub enum RuleId {
     F5_3,
     #[serde(rename = "F7.4")]
     F7_4,
-    #[serde(rename = "F7.5")]
-    F7_5,
-    #[serde(rename = "F7.6")]
-    F7_6,
-    #[serde(rename = "F7.7")]
-    F7_7,
-    #[serde(rename = "F7.8")]
-    F7_8,
-    #[serde(rename = "F7.9")]
-    F7_9,
 }
 
 impl RuleId {
@@ -74,11 +64,6 @@ impl RuleId {
             Self::F4_7 => "F4.7",
             Self::F5_3 => "F5.3",
             Self::F7_4 => "F7.4",
-            Self::F7_5 => "F7.5",
-            Self::F7_6 => "F7.6",
-            Self::F7_7 => "F7.7",
-            Self::F7_8 => "F7.8",
-            Self::F7_9 => "F7.9",
         }
     }
 }
@@ -143,7 +128,7 @@ impl fmt::Display for Finding {
     }
 }
 
-const CATALOG: [RuleInfo; 23] = [
+const CATALOG: [RuleInfo; 18] = [
     RuleInfo {
         id: RuleId::F1_1,
         summary: "Pure hostless domain/api/kit core (no host imports, host globals, std, or non-empty caps)",
@@ -283,46 +268,6 @@ const CATALOG: [RuleInfo; 23] = [
     RuleInfo {
         id: RuleId::F7_4,
         summary: "Negative fixtures prove every custom check fails with its expected rule ID",
-        rust: Enforcement::Universal,
-        typescript: Enforcement::Universal,
-        blood: Enforcement::Universal,
-        generic: Enforcement::Universal,
-    },
-    RuleInfo {
-        id: RuleId::F7_5,
-        summary: "Test `covers:` annotations resolve to defined spec IDs in `spec/README.md`",
-        rust: Enforcement::Universal,
-        typescript: Enforcement::Universal,
-        blood: Enforcement::Universal,
-        generic: Enforcement::Universal,
-    },
-    RuleInfo {
-        id: RuleId::F7_6,
-        summary: "ADRs under `docs/adr/` are current (`Accepted`|`Proposed`) with Date, Decision, Revisit When, Trade-offs table, and index parity",
-        rust: Enforcement::Universal,
-        typescript: Enforcement::Universal,
-        blood: Enforcement::Universal,
-        generic: Enforcement::Universal,
-    },
-    RuleInfo {
-        id: RuleId::F7_7,
-        summary: "Relative Markdown links resolve to existing files on disk",
-        rust: Enforcement::Universal,
-        typescript: Enforcement::Universal,
-        blood: Enforcement::Universal,
-        generic: Enforcement::Universal,
-    },
-    RuleInfo {
-        id: RuleId::F7_8,
-        summary: "Spec IDs in `spec/README.md` are unique and every property/slice reference resolves",
-        rust: Enforcement::Universal,
-        typescript: Enforcement::Universal,
-        blood: Enforcement::Universal,
-        generic: Enforcement::Universal,
-    },
-    RuleInfo {
-        id: RuleId::F7_9,
-        summary: "Docs stay high-level: no implementation-detail literals (LOC budgets, durations/TTLs, percentages, Unix modes, HTTP codes, loopback/ports, pinned versions, or seed files)",
         rust: Enforcement::Universal,
         typescript: Enforcement::Universal,
         blood: Enforcement::Universal,

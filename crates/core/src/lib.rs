@@ -18,7 +18,6 @@
 extern crate alloc;
 
 mod ambient;
-mod docs;
 mod graph;
 pub mod ir;
 mod rules;
@@ -34,6 +33,5 @@ pub fn check_repo(repo: &ir::RepoSnapshot) -> Vec<Finding> {
     let mut findings = Vec::new();
     graph::check_graph(repo, &mut findings);
     source::check_sources(repo, &mut findings);
-    docs::check_docs(repo, &mut findings);
     findings
 }

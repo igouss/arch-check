@@ -3,8 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use arch_check_core::ir::{
-    AmbientAuthority, BloodConfig, ConfinedRule, EntryExports, Language, MarkdownDoc, RepoSnapshot,
-    Role, TestCoverRef, Unit,
+    AmbientAuthority, BloodConfig, ConfinedRule, EntryExports, Language, RepoSnapshot, Role, Unit,
 };
 use serde::Deserialize;
 
@@ -53,25 +52,6 @@ where
             collect_files(&path, predicate, out);
         } else if predicate(&path) {
             out.push(path);
-        }
-    }
-}
-
-fn collect_existing_paths(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if let Some(name) = path.file_name().and_then(|n| n.to_str())
-            && is_ignored_dir_name(name)
-        {
-            continue;
-        }
-        let rel = rel_posix(root, &path);
-        out.insert(rel);
-        if path.is_dir() {
-            collect_existing_paths(root, &path, out);
         }
     }
 }
@@ -264,8 +244,6 @@ pub fn scan_repo(root: &Path) -> RepoSnapshot {
         ..RepoSnapshot::default()
     };
 
-    collect_existing_paths(root, root, &mut snapshot.existing_paths);
-
     let mut discovered_dirs: BTreeSet<String> = BTreeSet::new();
 
     scan_rust_crates(root, &external_extractors, &mut snapshot.units, &mut discovered_dirs);
@@ -277,8 +255,6 @@ pub fn scan_repo(root: &Path) -> RepoSnapshot {
         &mut snapshot.blood_config,
         &mut discovered_dirs,
     );
-    scan_markdown_docs(root, &mut snapshot.docs);
-    scan_test_covers(root, &mut snapshot.test_covers);
 
     snapshot
 }
@@ -1006,141 +982,4 @@ fn resolve_tier0_import(
     }
 
     None
-}
-
-fn is_adr_filename(rel: &str) -> bool {
-    let Some(name) = rel.strip_prefix("docs/adr/") else {
-        return false;
-    };
-    if name.contains('/') || !name.ends_with(".md") {
-        return false;
-    }
-    let Some(rest) = name.strip_prefix('D') else {
-        return false;
-    };
-    let mut digits = 0usize;
-    for b in rest.bytes() {
-        if b.is_ascii_digit() {
-            digits += 1;
-        } else {
-            return digits > 0 && b == b'-';
-        }
-    }
-    false
-}
-
-fn scan_markdown_docs(root: &Path, out: &mut Vec<MarkdownDoc>) {
-    let mut md_files = Vec::new();
-    if let Ok(entries) = fs::read_dir(root) {
-        let mut root_mds: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md"))
-            .collect();
-        root_mds.sort();
-        md_files.extend(root_mds);
-    }
-    for sub in ["docs", "spec", "profiles", "modules", "prompts", "skills"] {
-        let dir = root.join(sub);
-        if dir.is_dir() {
-            collect_files(
-                &dir,
-                &|p| p.extension().and_then(|e| e.to_str()) == Some("md"),
-                &mut md_files,
-            );
-        }
-    }
-
-    for md in md_files {
-        let Ok(content) = fs::read_to_string(&md) else {
-            continue;
-        };
-        let rel = rel_posix(root, &md);
-        let is_adr = is_adr_filename(&rel);
-        let is_spec_readme = rel == "spec/README.md";
-        let is_architecture_md = rel == "ARCHITECTURE.md";
-        out.push(MarkdownDoc {
-            path: rel,
-            content,
-            is_adr,
-            is_spec_readme,
-            is_architecture_md,
-        });
-    }
-}
-
-fn is_spec_cover_token(token: &str) -> bool {
-    if let Some(rest) = token.strip_prefix('P') {
-        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
-    }
-    let Some((prefix, num)) = token.rsplit_once('-') else {
-        return false;
-    };
-    if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    if let Some(area) = prefix.strip_prefix("INV-") {
-        return !area.is_empty() && area.bytes().all(|b| b.is_ascii_uppercase() || b == b'-');
-    }
-    prefix.len() >= 2 && prefix.bytes().all(|b| b.is_ascii_uppercase())
-}
-
-fn is_test_source_path(rel: &str) -> bool {
-    if rel.starts_with("tests/fixtures/") || rel.starts_with("test/fixtures/") {
-        return false;
-    }
-    let in_test_dir = rel.starts_with("tests/")
-        || rel.starts_with("test/")
-        || rel.contains("/tests/")
-        || rel.contains("/test/");
-    if !in_test_dir {
-        return false;
-    }
-    matches!(
-        Path::new(rel).extension().and_then(|e| e.to_str()),
-        Some("rs" | "ts" | "tsx" | "mts" | "js" | "mjs" | "blood" | "py" | "go")
-    )
-}
-
-fn scan_test_covers(root: &Path, out: &mut Vec<TestCoverRef>) {
-    let mut files = Vec::new();
-    collect_files(
-        root,
-        &|p| {
-            let rel = rel_posix(root, p);
-            is_test_source_path(&rel)
-        },
-        &mut files,
-    );
-
-    for path in files {
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let rel = rel_posix(root, &path);
-        for (idx, line) in content.lines().enumerate() {
-            let trimmed = line.trim();
-            if !(trimmed.starts_with("//")
-                || trimmed.starts_with("/*")
-                || trimmed.starts_with('*')
-                || trimmed.starts_with('#'))
-            {
-                continue;
-            }
-            let Some(pos) = trimmed.find("covers:") else {
-                continue;
-            };
-            let rest = &trimmed[pos + "covers:".len()..];
-            let scope = rest.split("*/").next().unwrap_or(rest);
-            for tok in scope.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
-                if is_spec_cover_token(tok) {
-                    out.push(TestCoverRef {
-                        path: rel.clone(),
-                        line: idx + 1,
-                        id: tok.to_owned(),
-                    });
-                }
-            }
-        }
-    }
 }

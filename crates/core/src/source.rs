@@ -92,14 +92,12 @@ fn check_unit_purity_and_surface(unit: &Unit, role: Role, findings: &mut Vec<Fin
     }
 }
 
-fn has_ffi_adr(unit: &Unit, repo: &RepoSnapshot) -> bool {
-    let Some(adr_id) = unit.ffi_adr.as_deref() else {
-        return false;
-    };
-    let prefix = format!("docs/adr/{adr_id}-");
-    repo.docs
-        .iter()
-        .any(|doc| doc.is_adr && doc.path.starts_with(&prefix))
+fn has_ffi_exemption(unit: &Unit, role: Role) -> bool {
+    !role.is_pure_core()
+        && unit
+            .ffi_adr
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty())
 }
 
 fn check_unit_facts(
@@ -109,7 +107,7 @@ fn check_unit_facts(
     findings: &mut Vec<Finding>,
 ) {
     let authorities = &repo.ambient_authorities;
-    let ffi_exempt = has_ffi_adr(unit, repo);
+    let ffi_exempt = has_ffi_exemption(unit, role);
     for fact in &unit.facts {
         match fact.kind {
             FactKind::HostImport => {
@@ -147,7 +145,7 @@ fn check_unit_facts(
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
-                            "Remove unsafe or unsound escape `{}`; replace with a safe concrete type or declare `ffi_adr = \"D<N>\"` backed by `docs/adr/D<N>-*.md`.",
+                            "Remove unsafe or unsound escape `{}`; replace with a safe concrete type or isolate FFI in a non-core adapter declaring `ffi_adr`.",
                             fact.detail
                         ),
                     });

@@ -8,7 +8,7 @@
 
 Split `arch-check` into three layers:
 
-1. **Universal Core (`crates/core`):** Enforces docs/ADR/spec (`F7.6`–`F7.9`), graph (`F1.5`, `F4.1`–`F4.7`), and source-fact (`F1.1`–`F3.3`, `F5.3`) rules once over a normalized IR.
+1. **Universal Core (`crates/core`):** Enforces graph (`F1.5`, `F4.1`–`F4.7`) and source-fact (`F1.1`–`F3.3`, `F5.3`) rules once over a normalized source/manifest IR (operating strictly on code, never documentation).
 2. **Language Fact Extractors (`crates/cli`):** Extract manifest metadata and AST/CST facts via Tree-sitter grammars plus an external extractor hook for any additional language.
 3. **Native Toolchain Contract:** Compiler-only invariants remain enforced by each language's native compiler; `arch-check list` reports exact enforcement layers.
 

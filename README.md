@@ -1,6 +1,6 @@
 # `arch-check`
 
-Standalone polyglot architectural fitness checker for Rust, TypeScript, Blood, Tier-0 flat repos, polyglot workspaces, and Markdown spec/ADR hubs — extensible to any language.
+Standalone polyglot architectural fitness checker for source code and manifests across Rust, TypeScript, Blood, Tier-0 flat repos, and polyglot workspaces — extensible to any language.
 
 ## Usage
 

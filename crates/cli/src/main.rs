@@ -63,7 +63,6 @@ fn run_check(root: &Path, json: bool) -> ExitCode {
         let payload = serde_json::json!({
             "ok": findings.is_empty(),
             "units": snapshot.units.len(),
-            "docs": snapshot.docs.len(),
             "findings": findings,
         });
         if let Ok(rendered) = serde_json::to_string_pretty(&payload) {
@@ -77,11 +76,7 @@ fn run_check(root: &Path, json: bool) -> ExitCode {
     }
 
     if findings.is_empty() {
-        println!(
-            "arch-check ok ({} units, {} docs verified)",
-            snapshot.units.len(),
-            snapshot.docs.len()
-        );
+        println!("arch-check ok ({} units verified)", snapshot.units.len());
         ExitCode::SUCCESS
     } else {
         for finding in &findings {

@@ -1,4 +1,3 @@
-use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
@@ -250,22 +249,6 @@ pub struct BloodConfig {
     pub blood_lint_lexicon_enabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MarkdownDoc {
-    pub path: String,
-    pub content: String,
-    pub is_adr: bool,
-    pub is_spec_readme: bool,
-    pub is_architecture_md: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TestCoverRef {
-    pub path: String,
-    pub line: usize,
-    pub id: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RepoSnapshot {
     pub units: Vec<Unit>,
@@ -273,7 +256,4 @@ pub struct RepoSnapshot {
     pub ambient_authorities: Vec<AmbientAuthority>,
     pub confined_rules: Vec<ConfinedRule>,
     pub blood_config: BloodConfig,
-    pub docs: Vec<MarkdownDoc>,
-    pub test_covers: Vec<TestCoverRef>,
-    pub existing_paths: BTreeSet<String>,
 }
