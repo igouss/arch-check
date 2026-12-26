@@ -8,7 +8,7 @@
 
 Split `arch-check` into three layers with project-agnostic, Clippy-style lint names (`arch::<lint>`), lint groups, and `deny`/`warn`/`allow` levels:
 
-1. **Universal Core (`crates/core`):** Evaluates dependency-graph, boundary, purity, safety, hygiene, and ambient-authority lints once over a normalized source/manifest IR (operating strictly on code, never documentation).
+1. **Universal Core (`crates/core`):** Evaluates dependency-graph, boundary, structure, purity, safety, hygiene, and ambient-authority lints once over a normalized source/manifest IR (operating strictly on code, never documentation).
 2. **Language Fact Extractors (`crates/cli`):** Extract manifest metadata and AST/CST facts via Tree-sitter grammars plus an external extractor hook for any additional language.
 3. **Native Toolchain Contract:** Compiler-only invariants remain enforced by each language's native compiler; `arch-check list` and `arch-check explain` report exact enforcement layers.
 
