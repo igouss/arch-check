@@ -1,0 +1,14 @@
+tier = 0
+[[unit]]
+name = "mod-a"
+path = "."
+language = "typescript"
+role = "entry"
+files = ["a.ts"]
+
+[[unit]]
+name = "mod-b"
+path = "."
+language = "typescript"
+role = "entry"
+files = ["b.ts"]

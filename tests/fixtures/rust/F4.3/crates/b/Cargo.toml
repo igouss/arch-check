@@ -1,0 +1,10 @@
+[package]
+name = "app-b"
+version = "0.1.0"
+edition = "2024"
+[lints]
+workspace = true
+[package.metadata.arch]
+role = "app"
+[dependencies]
+app-a = { path = "../a" }

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use arch_check_core::ir::{
     AmbientAuthority, BloodConfig, ConfinedRule, EntryExports, Language, MarkdownDoc, RepoSnapshot,
-    Role, Unit,
+    Role, TestCoverRef, Unit,
 };
 use serde::Deserialize;
 
@@ -278,6 +278,7 @@ pub fn scan_repo(root: &Path) -> RepoSnapshot {
         &mut discovered_dirs,
     );
     scan_markdown_docs(root, &mut snapshot.docs);
+    scan_test_covers(root, &mut snapshot.test_covers);
 
     snapshot
 }
@@ -1065,5 +1066,81 @@ fn scan_markdown_docs(root: &Path, out: &mut Vec<MarkdownDoc>) {
             is_spec_readme,
             is_architecture_md,
         });
+    }
+}
+
+fn is_spec_cover_token(token: &str) -> bool {
+    if let Some(rest) = token.strip_prefix('P') {
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+    }
+    let Some((prefix, num)) = token.rsplit_once('-') else {
+        return false;
+    };
+    if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    if let Some(area) = prefix.strip_prefix("INV-") {
+        return !area.is_empty() && area.bytes().all(|b| b.is_ascii_uppercase() || b == b'-');
+    }
+    prefix.len() >= 2 && prefix.bytes().all(|b| b.is_ascii_uppercase())
+}
+
+fn is_test_source_path(rel: &str) -> bool {
+    if rel.starts_with("tests/fixtures/") || rel.starts_with("test/fixtures/") {
+        return false;
+    }
+    let in_test_dir = rel.starts_with("tests/")
+        || rel.starts_with("test/")
+        || rel.contains("/tests/")
+        || rel.contains("/test/");
+    if !in_test_dir {
+        return false;
+    }
+    matches!(
+        Path::new(rel).extension().and_then(|e| e.to_str()),
+        Some("rs" | "ts" | "tsx" | "mts" | "js" | "mjs" | "blood" | "py" | "go")
+    )
+}
+
+fn scan_test_covers(root: &Path, out: &mut Vec<TestCoverRef>) {
+    let mut files = Vec::new();
+    collect_files(
+        root,
+        &|p| {
+            let rel = rel_posix(root, p);
+            is_test_source_path(&rel)
+        },
+        &mut files,
+    );
+
+    for path in files {
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let rel = rel_posix(root, &path);
+        for (idx, line) in content.lines().enumerate() {
+            let trimmed = line.trim();
+            if !(trimmed.starts_with("//")
+                || trimmed.starts_with("/*")
+                || trimmed.starts_with('*')
+                || trimmed.starts_with('#'))
+            {
+                continue;
+            }
+            let Some(pos) = trimmed.find("covers:") else {
+                continue;
+            };
+            let rest = &trimmed[pos + "covers:".len()..];
+            let scope = rest.split("*/").next().unwrap_or(rest);
+            for tok in scope.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+                if is_spec_cover_token(tok) {
+                    out.push(TestCoverRef {
+                        path: rel.clone(),
+                        line: idx + 1,
+                        id: tok.to_owned(),
+                    });
+                }
+            }
+        }
     }
 }

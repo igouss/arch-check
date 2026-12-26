@@ -23,7 +23,7 @@ arch-check fixtures tests/fixtures
 ## GitHub Actions CI
 
 ```yaml
-- uses: igouss/arch-check@v0.2.0
+- uses: igouss/arch-check@v0.3.0
   with:
     run: check .
 ```

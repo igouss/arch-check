@@ -1,0 +1,9 @@
+[[unit]]
+name = "app-a"
+path = "packages/a"
+role = "app"
+
+[[unit]]
+name = "app-b"
+path = "packages/b"
+role = "app"

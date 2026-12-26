@@ -259,6 +259,13 @@ pub struct MarkdownDoc {
     pub is_architecture_md: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestCoverRef {
+    pub path: String,
+    pub line: usize,
+    pub id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RepoSnapshot {
     pub units: Vec<Unit>,
@@ -267,5 +274,6 @@ pub struct RepoSnapshot {
     pub confined_rules: Vec<ConfinedRule>,
     pub blood_config: BloodConfig,
     pub docs: Vec<MarkdownDoc>,
+    pub test_covers: Vec<TestCoverRef>,
     pub existing_paths: BTreeSet<String>,
 }

@@ -57,6 +57,83 @@ pub fn check_graph(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
         check_unit_deps(unit, role, &by_name, &domain_allow, repo, findings);
         check_entry_quanta(unit, role, &by_name, findings);
     }
+
+    check_cycles(&repo.units, &by_name, findings);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisitState {
+    Visiting,
+    Done,
+}
+
+fn dfs_cycle<'a>(
+    node: &'a str,
+    by_name: &BTreeMap<&'a str, &'a Unit>,
+    state: &mut BTreeMap<&'a str, VisitState>,
+    stack: &mut Vec<&'a str>,
+    reported: &mut BTreeSet<String>,
+    findings: &mut Vec<Finding>,
+) {
+    state.insert(node, VisitState::Visiting);
+    stack.push(node);
+
+    if let Some(unit) = by_name.get(node) {
+        for dep in &unit.prod_deps {
+            let Some(target) = by_name.get(dep.as_str()) else {
+                continue;
+            };
+            match state.get(target.name.as_str()).copied() {
+                Some(VisitState::Visiting) => {
+                    let start = stack
+                        .iter()
+                        .position(|&n| n == target.name.as_str())
+                        .unwrap_or(0);
+                    let mut cycle_nodes: Vec<&str> =
+                        stack.get(start..).unwrap_or(&[]).to_vec();
+                    cycle_nodes.push(target.name.as_str());
+                    let key = cycle_nodes.join(" -> ");
+                    if reported.insert(key.clone()) {
+                        findings.push(Finding {
+                            rule: RuleId::F4_3,
+                            path: unit.manifest_path.clone(),
+                            line: None,
+                            message: format!(
+                                "Break dependency cycle `{key}` so the unit graph remains acyclic."
+                            ),
+                        });
+                    }
+                }
+                Some(VisitState::Done) => {}
+                None => dfs_cycle(target.name.as_str(), by_name, state, stack, reported, findings),
+            }
+        }
+    }
+
+    stack.pop();
+    state.insert(node, VisitState::Done);
+}
+
+fn check_cycles(
+    units: &[Unit],
+    by_name: &BTreeMap<&str, &Unit>,
+    findings: &mut Vec<Finding>,
+) {
+    let mut state: BTreeMap<&str, VisitState> = BTreeMap::new();
+    let mut stack: Vec<&str> = Vec::new();
+    let mut reported: BTreeSet<String> = BTreeSet::new();
+    for unit in units {
+        if !state.contains_key(unit.name.as_str()) {
+            dfs_cycle(
+                unit.name.as_str(),
+                by_name,
+                &mut state,
+                &mut stack,
+                &mut reported,
+                findings,
+            );
+        }
+    }
 }
 
 fn check_unit_metadata(unit: &Unit, findings: &mut Vec<Finding>) {

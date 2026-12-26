@@ -362,6 +362,19 @@ fn check_spec_ids(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
                     });
                 }
             }
+            for cover in &repo.test_covers {
+                if !defined.contains(cover.id.as_str()) {
+                    findings.push(Finding {
+                        rule: RuleId::F7_5,
+                        path: cover.path.clone(),
+                        line: Some(cover.line),
+                        message: format!(
+                            "Test `covers: {}` does not match any spec ID defined in {}.",
+                            cover.id, doc.path
+                        ),
+                    });
+                }
+            }
         }
     }
 }

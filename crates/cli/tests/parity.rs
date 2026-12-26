@@ -29,8 +29,8 @@ fn all_cross_language_negative_fixtures_fail_with_expected_rule_ids() {
         "fixture parity suite failed:\nstdout: {stdout}\nstderr: {stderr}"
     );
     assert!(
-        stdout.contains("56 negative fixtures verified"),
-        "expected 56 fixtures verified, got: {stdout}"
+        stdout.contains("61 negative fixtures verified"),
+        "expected 61 fixtures verified, got: {stdout}"
     );
 }
 

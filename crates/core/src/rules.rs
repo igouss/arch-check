@@ -26,6 +26,8 @@ pub enum RuleId {
     F4_1,
     #[serde(rename = "F4.2")]
     F4_2,
+    #[serde(rename = "F4.3")]
+    F4_3,
     #[serde(rename = "F4.4")]
     F4_4,
     #[serde(rename = "F4.5")]
@@ -38,6 +40,8 @@ pub enum RuleId {
     F5_3,
     #[serde(rename = "F7.4")]
     F7_4,
+    #[serde(rename = "F7.5")]
+    F7_5,
     #[serde(rename = "F7.6")]
     F7_6,
     #[serde(rename = "F7.7")]
@@ -61,12 +65,14 @@ impl RuleId {
             Self::F3_3 => "F3.3",
             Self::F4_1 => "F4.1",
             Self::F4_2 => "F4.2",
+            Self::F4_3 => "F4.3",
             Self::F4_4 => "F4.4",
             Self::F4_5 => "F4.5",
             Self::F4_6 => "F4.6",
             Self::F4_7 => "F4.7",
             Self::F5_3 => "F5.3",
             Self::F7_4 => "F7.4",
+            Self::F7_5 => "F7.5",
             Self::F7_6 => "F7.6",
             Self::F7_7 => "F7.7",
             Self::F7_8 => "F7.8",
@@ -134,7 +140,7 @@ impl fmt::Display for Finding {
     }
 }
 
-const CATALOG: [RuleInfo; 20] = [
+const CATALOG: [RuleInfo; 22] = [
     RuleInfo {
         id: RuleId::F1_1,
         summary: "Pure hostless domain/api/kit core (no host imports, host globals, std, or non-empty caps)",
@@ -224,6 +230,14 @@ const CATALOG: [RuleInfo; 20] = [
         generic: Enforcement::Graph,
     },
     RuleInfo {
+        id: RuleId::F4_3,
+        summary: "Workspace and Tier-0 dependency graph is strictly acyclic",
+        rust: Enforcement::Graph,
+        typescript: Enforcement::Graph,
+        blood: Enforcement::Graph,
+        generic: Enforcement::Graph,
+    },
+    RuleInfo {
         id: RuleId::F4_4,
         summary: "Testing units (`kit-testing`, `test`) stay in dev-dependencies",
         rust: Enforcement::Graph,
@@ -266,6 +280,14 @@ const CATALOG: [RuleInfo; 20] = [
     RuleInfo {
         id: RuleId::F7_4,
         summary: "Negative fixtures prove every custom check fails with its expected rule ID",
+        rust: Enforcement::Universal,
+        typescript: Enforcement::Universal,
+        blood: Enforcement::Universal,
+        generic: Enforcement::Universal,
+    },
+    RuleInfo {
+        id: RuleId::F7_5,
+        summary: "Test `covers:` annotations resolve to defined spec IDs in `spec/README.md`",
         rust: Enforcement::Universal,
         typescript: Enforcement::Universal,
         blood: Enforcement::Universal,
