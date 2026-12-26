@@ -1,0 +1,9 @@
+tier = 0
+[[unit]]
+name = "flat-core"
+path = "."
+language = "typescript"
+role = "domain"
+files = ["auth.ts"]
+entry = ["auth.ts"]
+max_pub_items = 2

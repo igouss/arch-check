@@ -1,0 +1,3 @@
+[[confined]]
+pattern = "@aws-sdk/*"
+adapter = "packages/aws-s3"

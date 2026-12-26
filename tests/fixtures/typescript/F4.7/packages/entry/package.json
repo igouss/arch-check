@@ -1,0 +1,13 @@
+{
+  "name": "shop-entry",
+  "type": "module",
+  "arch": {
+    "role": "entry",
+    "contexts": [
+      "cart"
+    ]
+  },
+  "dependencies": {
+    "cart-billing": "workspace:*"
+  }
+}

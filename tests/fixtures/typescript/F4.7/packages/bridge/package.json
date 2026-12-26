@@ -1,0 +1,12 @@
+{
+  "name": "cart-billing",
+  "type": "module",
+  "arch": {
+    "role": "adapter-driven",
+    "port": "cart::Billing",
+    "calls": "billing"
+  },
+  "dependencies": {
+    "billing-app": "workspace:*"
+  }
+}

@@ -1,0 +1,3 @@
+[[confined]]
+pattern = "sqlx*"
+adapter = "crates/pg-store"

@@ -1,0 +1,10 @@
+{
+  "name": "demo-domain",
+  "type": "module",
+  "arch": {
+    "role": "domain"
+  },
+  "dependencies": {
+    "axios": "^1.0.0"
+  }
+}

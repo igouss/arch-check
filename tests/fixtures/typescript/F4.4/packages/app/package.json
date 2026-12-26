@@ -1,0 +1,10 @@
+{
+  "name": "demo-app",
+  "type": "module",
+  "arch": {
+    "role": "app"
+  },
+  "dependencies": {
+    "kit-testing": "workspace:*"
+  }
+}

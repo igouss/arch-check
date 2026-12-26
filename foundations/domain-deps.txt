@@ -1,0 +1,3 @@
+# Allowed external dependencies for domain and api crates (F4.2)
+serde
+serde_derive

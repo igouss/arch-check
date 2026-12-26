@@ -1,0 +1,7 @@
+{
+  "name": "kit-testing",
+  "type": "module",
+  "arch": {
+    "role": "kit-testing"
+  }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "cart-billing-adapter"
+version = "0.1.0"
+edition = "2024"
+[lints]
+workspace = true
+[package.metadata.arch]
+role = "adapter-driven"
+port = "cart::BillingPort"
+calls = "billing"
+[dependencies]
+billing-app = { path = "../billing-app" }

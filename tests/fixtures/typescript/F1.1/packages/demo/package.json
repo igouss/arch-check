@@ -1,0 +1,8 @@
+{
+  "name": "demo-domain",
+  "type": "module",
+  "arch": {
+    "role": "domain",
+    "context": "demo"
+  }
+}

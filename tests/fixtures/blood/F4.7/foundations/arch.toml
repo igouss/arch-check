@@ -1,0 +1,18 @@
+[[unit]]
+name = "billing-app"
+path = "packages/billing"
+role = "app"
+context = "billing"
+
+[[unit]]
+name = "bridge"
+path = "packages/bridge"
+role = "adapter-driven"
+port = "cart::Billing"
+calls = "billing"
+
+[[unit]]
+name = "demo"
+path = "packages/demo"
+role = "entry"
+contexts = ["cart"]

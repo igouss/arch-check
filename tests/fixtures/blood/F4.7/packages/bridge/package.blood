@@ -1,0 +1,5 @@
+Package {
+  name: "bridge"
+  caps: []
+  deps: ["billing-app"]
+}
