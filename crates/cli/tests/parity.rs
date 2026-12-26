@@ -247,3 +247,36 @@ fn rust_workspace_outside_crates_and_renamed_deps_are_checked() {
         "expected F4.2 naming unwrapped package reqwest, got: {stderr}"
     );
 }
+
+/// covers: F1.1, F1.5, F2.12
+#[test]
+fn rust_std_pure_opt_in_and_cfg_doctest_pass_without_false_positives() {
+    let tmp = std::env::temp_dir().join("arch-check-doctest-nostd-test");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("crates/pure/src")).unwrap();
+
+    fs::write(
+        tmp.join("crates/pure/Cargo.toml"),
+        "[package]\nname = \"pure\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lints.rust]\nunsafe_code = \"forbid\"\n[package.metadata.arch]\nrole = \"domain\"\nno_std = false\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("crates/pure/src/lib.rs"),
+        "#[cfg(doctest)]\nstruct Readme;\npub fn answer() -> u32 { 42 }\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .arg("check")
+        .arg(&tmp)
+        .output()
+        .expect("run doctest check");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let _ = fs::remove_dir_all(&tmp);
+
+    assert!(
+        output.status.success(),
+        "unexpected failure on std-pure + #[cfg(doctest)]:\nstdout: {stdout}\nstderr: {stderr}"
+    );
+}

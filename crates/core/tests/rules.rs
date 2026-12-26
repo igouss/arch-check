@@ -31,6 +31,7 @@ fn base_unit(name: &str, language: Language, role: Role) -> Unit {
         is_tier0_file_unit: false,
         has_workspace_lints: true,
         has_tsconfig: true,
+        require_no_std: true,
         has_no_std: Some(true),
         has_extern_std: false,
         lib_path: Some(String::from("src/lib.rs")),

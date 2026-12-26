@@ -212,6 +212,7 @@ pub struct Unit {
     pub is_tier0_file_unit: bool,
     pub has_workspace_lints: bool,
     pub has_tsconfig: bool,
+    pub require_no_std: bool,
     pub has_no_std: Option<bool>,
     pub has_extern_std: bool,
     pub lib_path: Option<String>,

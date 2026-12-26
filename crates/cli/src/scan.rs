@@ -174,6 +174,7 @@ struct ArchMetaToml {
     #[serde(default)]
     contexts: Vec<String>,
     ffi_adr: Option<String>,
+    no_std: Option<bool>,
     max_pub_items: Option<usize>,
 }
 
@@ -181,6 +182,7 @@ struct ArchMetaToml {
 struct CargoLints {
     #[serde(default)]
     workspace: bool,
+    rust: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -444,8 +446,11 @@ fn scan_rust_crates(
             dev_deps: resolve_cargo_dep_names(&parsed.dev_dependencies),
             caps: Vec::new(),
             is_tier0_file_unit: false,
-            has_workspace_lints: parsed.lints.is_some_and(|l| l.workspace),
+            has_workspace_lints: parsed
+                .lints
+                .is_some_and(|l| l.workspace || l.rust.is_some()),
             has_tsconfig: false,
+            require_no_std: arch.as_ref().and_then(|a| a.no_std).unwrap_or(true),
             has_no_std,
             has_extern_std,
             lib_path: lib_rs.exists().then(|| rel_posix(root, &lib_rs)),
@@ -583,6 +588,7 @@ fn scan_ts_packages(
             is_tier0_file_unit: false,
             has_workspace_lints: false,
             has_tsconfig: pkg_dir.join("tsconfig.json").exists(),
+            require_no_std: false,
             has_no_std: None,
             has_extern_std: false,
             lib_path: None,
@@ -826,6 +832,7 @@ fn scan_arch_toml_and_blood(
                 is_tier0_file_unit,
                 has_workspace_lints: true,
                 has_tsconfig: true,
+                require_no_std: true,
                 has_no_std,
                 has_extern_std,
                 lib_path: None,
@@ -887,6 +894,7 @@ fn scan_arch_toml_and_blood(
                 is_tier0_file_unit: false,
                 has_workspace_lints: false,
                 has_tsconfig: false,
+                require_no_std: false,
                 has_no_std: None,
                 has_extern_std: false,
                 lib_path: None,

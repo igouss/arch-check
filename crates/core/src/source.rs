@@ -25,6 +25,7 @@ fn check_unit_purity_and_surface(unit: &Unit, role: Role, findings: &mut Vec<Fin
         match unit.language {
             Language::Rust => {
                 if !unit.is_tier0_file_unit
+                    && unit.require_no_std
                     && let Some(has_no_std) = unit.has_no_std
                     && (!has_no_std || unit.has_extern_std)
                 {

@@ -204,6 +204,21 @@ fn join_rust_path(prefix: &str, seg: &str) -> String {
     }
 }
 
+fn is_cfg_test_attr(compact: &str) -> bool {
+    let Some(inner) = compact
+        .strip_prefix("#[cfg(")
+        .and_then(|s| s.strip_suffix(")]"))
+    else {
+        return false;
+    };
+    if inner.contains("not(test)") {
+        return false;
+    }
+    inner
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|tok| tok == "test")
+}
+
 fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
     match node.kind() {
         "inner_attribute_item" | "attribute_item" => {
@@ -232,10 +247,7 @@ fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
                     detail: text.trim().to_owned(),
                 });
             }
-            if compact.starts_with("#[cfg(")
-                && compact.contains("test")
-                && !compact.contains("not(test)")
-            {
+            if is_cfg_test_attr(&compact) {
                 out.facts.push(SourceFact {
                     kind: FactKind::InlineTest,
                     path: rel_path.to_owned(),
