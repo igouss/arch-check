@@ -580,6 +580,22 @@ fn visit(
                     if p.starts_with("crate::") || p.starts_with("super::") {
                         out.local_imports.push(p.clone());
                     }
+                    if is_test
+                        && matches!(
+                            p.as_str(),
+                            "std::process::Command"
+                                | "tokio::process::Command"
+                                | "async_process::Command"
+                                | "assert_cmd::Command"
+                        )
+                    {
+                        out.facts.push(SourceFact {
+                            kind: FactKind::TestSpawnsProcess,
+                            path: rel_path.to_owned(),
+                            line,
+                            detail: p.clone(),
+                        });
+                    }
                     if HOST_IMPORT_PREFIXES
                         .iter()
                         .any(|prefix| p == *prefix || p.starts_with(&format!("{prefix}::")))
@@ -654,6 +670,20 @@ fn visit(
         "call_expression" => {
             if is_test {
                 check_rust_test_io_call(node, src, rel_path, scopes, out);
+                if let Some(func) = node.child_by_field_name("function") {
+                    let callee = compact_ws(node_text(func, src));
+                    if callee.ends_with("Command::new")
+                        || callee.ends_with("Command::new_in")
+                        || callee.ends_with("Command::cargo_bin")
+                    {
+                        out.facts.push(SourceFact {
+                            kind: FactKind::TestSpawnsProcess,
+                            path: rel_path.to_owned(),
+                            line: line_of(node),
+                            detail: callee,
+                        });
+                    }
+                }
             }
         }
         "macro_invocation" => {
@@ -680,6 +710,18 @@ fn visit(
                             path: rel_path.to_owned(),
                             line: line_of(node),
                             detail: format!("{raw}!(\"{target}\")"),
+                        });
+                    }
+                }
+                if is_test && matches!(leaf, "env" | "option_env") {
+                    let mut lits = Vec::new();
+                    collect_string_literals(node, src, &mut lits);
+                    if let Some(bin_var) = lits.iter().find(|s| s.starts_with("CARGO_BIN_EXE_")) {
+                        out.facts.push(SourceFact {
+                            kind: FactKind::TestSpawnsProcess,
+                            path: rel_path.to_owned(),
+                            line: line_of(node),
+                            detail: format!("{raw}!(\"{bin_var}\")"),
                         });
                     }
                 }

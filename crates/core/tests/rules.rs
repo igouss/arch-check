@@ -108,12 +108,20 @@ fn source_fact_lints_enforce_full_parity_across_languages() {
 
         let repo = RepoSnapshot {
             units: vec![unit],
-            test_facts: vec![SourceFact {
-                kind: FactKind::UnscopedTestIo,
-                path: String::from("tests/a"),
-                line: 3,
-                detail: String::from("read(\"src/a\")"),
-            }],
+            test_facts: vec![
+                SourceFact {
+                    kind: FactKind::UnscopedTestIo,
+                    path: String::from("tests/a"),
+                    line: 3,
+                    detail: String::from("read(\"src/a\")"),
+                },
+                SourceFact {
+                    kind: FactKind::TestSpawnsProcess,
+                    path: String::from("tests/a"),
+                    line: 4,
+                    detail: String::from("Command::new"),
+                },
+            ],
             ..RepoSnapshot::default()
         };
 
@@ -126,6 +134,7 @@ fn source_fact_lints_enforce_full_parity_across_languages() {
             Lint::SilentLintSuppression,
             Lint::CompatShim,
             Lint::UnscopedTestIo,
+            Lint::TestSpawnsProcess,
         ] {
             assert!(
                 lints.contains(&expected),
@@ -193,5 +202,5 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
             .iter()
             .any(|f| f.lint == Lint::SilentLintSuppression && f.level == LintLevel::Deny)
     );
-    assert_eq!(lint_catalog().len(), 13);
+    assert_eq!(lint_catalog().len(), 14);
 }

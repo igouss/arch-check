@@ -106,6 +106,7 @@ pub enum Lint {
     CyclicDependency,
     TestDepInProd,
     UnscopedTestIo,
+    TestSpawnsProcess,
 }
 
 impl Lint {
@@ -125,6 +126,7 @@ impl Lint {
             Self::CyclicDependency => "cyclic_dependency",
             Self::TestDepInProd => "test_dep_in_prod",
             Self::UnscopedTestIo => "unscoped_test_io",
+            Self::TestSpawnsProcess => "test_spawns_process",
         }
     }
 
@@ -150,6 +152,7 @@ impl Lint {
             "cyclic_dependency" => Some(Self::CyclicDependency),
             "test_dep_in_prod" => Some(Self::TestDepInProd),
             "unscoped_test_io" => Some(Self::UnscopedTestIo),
+            "test_spawns_process" => Some(Self::TestSpawnsProcess),
             _ => None,
         }
     }
@@ -288,7 +291,7 @@ impl fmt::Display for Finding {
     }
 }
 
-const CATALOG: [LintInfo; 13] = [
+const CATALOG: [LintInfo; 14] = [
     LintInfo {
         lint: Lint::ImpureCore,
         group: LintGroup::Purity,
@@ -419,6 +422,16 @@ const CATALOG: [LintInfo; 13] = [
         rust: Enforcement::Ast,
         typescript: Enforcement::Ast,
     },
+    LintInfo {
+        lint: Lint::TestSpawnsProcess,
+        group: LintGroup::Structure,
+        default_level: LintLevel::Deny,
+        summary: "Tests exercise the public API in-process instead of spawning subprocesses or shelling out to CLIs",
+        why: "Spawning binaries or shell commands in tests bypasses the typed public API, couples verification to CLI flags and stdio text, and slows feedback.",
+        how_to_fix: "Expose a small public API and test behavior in-process; if a dedicated E2E suite must spawn a daemon or binary, opt out explicitly in `foundations/arch.toml`.",
+        rust: Enforcement::Ast,
+        typescript: Enforcement::Ast,
+    },
 ];
 
 #[must_use]
@@ -442,5 +455,6 @@ pub const fn lint_info(lint: Lint) -> &'static LintInfo {
         Lint::CyclicDependency => &CATALOG[10],
         Lint::TestDepInProd => &CATALOG[11],
         Lint::UnscopedTestIo => &CATALOG[12],
+        Lint::TestSpawnsProcess => &CATALOG[13],
     }
 }

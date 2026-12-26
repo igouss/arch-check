@@ -816,7 +816,10 @@ fn scan_test_files(
         };
         let analysis = extract::analyze_source(language, &rel, &content, true);
         for fact in analysis.facts {
-            if fact.kind == FactKind::UnscopedTestIo {
+            if matches!(
+                fact.kind,
+                FactKind::UnscopedTestIo | FactKind::TestSpawnsProcess
+            ) {
                 facts_out.push(fact);
             }
         }

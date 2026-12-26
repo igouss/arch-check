@@ -48,8 +48,8 @@ fn all_cross_language_negative_fixtures_fail_with_expected_lints() {
     }
     assert_eq!(
         fixtures.len(),
-        29,
-        "expected 29 negative fixtures (13 rust + 13 typescript + 3 tier0), got {}",
+        31,
+        "expected 31 negative fixtures (14 rust + 14 typescript + 3 tier0), got {}",
         fixtures.len()
     );
 

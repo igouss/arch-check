@@ -495,7 +495,13 @@ fn check_ts_test_io_call(
     }
 }
 
-fn record_import_specifier(spec: &str, line: usize, rel_path: &str, out: &mut FileAnalysis) {
+fn record_import_specifier(
+    spec: &str,
+    line: usize,
+    rel_path: &str,
+    is_test: bool,
+    out: &mut FileAnalysis,
+) {
     if spec.starts_with("./") || spec.starts_with("../") {
         out.local_imports.push(spec.to_owned());
     }
@@ -505,6 +511,53 @@ fn record_import_specifier(spec: &str, line: usize, rel_path: &str, out: &mut Fi
             path: rel_path.to_owned(),
             line,
             detail: spec.to_owned(),
+        });
+    }
+    if is_test && matches!(spec, "node:child_process" | "child_process") {
+        out.facts.push(SourceFact {
+            kind: FactKind::TestSpawnsProcess,
+            path: rel_path.to_owned(),
+            line,
+            detail: spec.to_owned(),
+        });
+    }
+}
+
+fn check_ts_test_spawn_call(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
+    let Some(func) = node.child_by_field_name("function") else {
+        return;
+    };
+    let callee = compact_ws(node_text(func, src));
+    let is_spawn = match func.kind() {
+        "identifier" => matches!(
+            callee.as_str(),
+            "spawnSync" | "execSync" | "execFile" | "execFileSync"
+        ),
+        "member_expression" => {
+            let prop = func
+                .child_by_field_name("property")
+                .map(|n| node_text(n, src))
+                .unwrap_or("");
+            let obj = func
+                .child_by_field_name("object")
+                .map(|n| compact_ws(node_text(n, src)))
+                .unwrap_or_default();
+            (matches!(obj.as_str(), "child_process" | "childProcess" | "cp")
+                && matches!(
+                    prop,
+                    "spawn" | "spawnSync" | "exec" | "execSync" | "execFile" | "execFileSync" | "fork"
+                ))
+                || (obj == "Bun" && matches!(prop, "spawn" | "spawnSync"))
+                || (obj == "Deno" && prop == "Command")
+        }
+        _ => false,
+    };
+    if is_spawn {
+        out.facts.push(SourceFact {
+            kind: FactKind::TestSpawnsProcess,
+            path: rel_path.to_owned(),
+            line: line_of(node),
+            detail: callee,
         });
     }
 }
@@ -551,7 +604,7 @@ fn visit(
             if let Some(source) = node.child_by_field_name("source") {
                 let spec = strip_quotes(node_text(source, src));
                 if !spec.is_empty() {
-                    record_import_specifier(spec, line_of(source), rel_path, out);
+                    record_import_specifier(spec, line_of(source), rel_path, is_test, out);
                 }
             }
         }
@@ -625,6 +678,7 @@ fn visit(
         "call_expression" => {
             if is_test {
                 check_ts_test_io_call(node, src, rel_path, scopes, out);
+                check_ts_test_spawn_call(node, src, rel_path, out);
             }
             if let Some(func) = node.child_by_field_name("function") {
                 if func.kind() == "identifier" {
@@ -645,7 +699,7 @@ fn visit(
                     {
                         let spec = strip_quotes(node_text(first, src));
                         if !spec.is_empty() {
-                            record_import_specifier(spec, line, rel_path, out);
+                            record_import_specifier(spec, line, rel_path, is_test, out);
                         }
                     }
                 } else if func.kind() == "import"
@@ -655,22 +709,29 @@ fn visit(
                 {
                     let spec = strip_quotes(node_text(first, src));
                     if !spec.is_empty() {
-                        record_import_specifier(spec, line_of(first), rel_path, out);
+                        record_import_specifier(spec, line_of(first), rel_path, is_test, out);
                     }
                 }
             }
         }
         "new_expression" => {
-            if let Some(ctor) = node.child_by_field_name("constructor")
-                && ctor.kind() == "identifier"
-                && node_text(ctor, src) == "WebSocket"
-            {
-                out.facts.push(SourceFact {
-                    kind: FactKind::HostGlobal,
-                    path: rel_path.to_owned(),
-                    line: line_of(node),
-                    detail: String::from("WebSocket"),
-                });
+            if let Some(ctor) = node.child_by_field_name("constructor") {
+                if ctor.kind() == "identifier" && node_text(ctor, src) == "WebSocket" {
+                    out.facts.push(SourceFact {
+                        kind: FactKind::HostGlobal,
+                        path: rel_path.to_owned(),
+                        line: line_of(node),
+                        detail: String::from("WebSocket"),
+                    });
+                }
+                if is_test && compact_ws(node_text(ctor, src)) == "Deno.Command" {
+                    out.facts.push(SourceFact {
+                        kind: FactKind::TestSpawnsProcess,
+                        path: rel_path.to_owned(),
+                        line: line_of(node),
+                        detail: String::from("Deno.Command"),
+                    });
+                }
             }
         }
         _ => {}

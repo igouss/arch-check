@@ -18,6 +18,19 @@ fn push_unscoped_test_io_finding(fact: &SourceFact, findings: &mut Vec<Finding>)
     });
 }
 
+fn push_test_spawns_process_finding(fact: &SourceFact, findings: &mut Vec<Finding>) {
+    findings.push(Finding {
+        lint: Lint::TestSpawnsProcess,
+        level: LintLevel::Deny,
+        path: fact.path.clone(),
+        line: Some(fact.line),
+        message: format!(
+            "Tests must exercise the public API in-process instead of spawning subprocesses or shelling out to CLIs (`{}`).",
+            fact.detail
+        ),
+    });
+}
+
 pub fn check_sources(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
     for unit in &repo.units {
         let Some(role) = unit.role else {
@@ -29,8 +42,17 @@ pub fn check_sources(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
     }
 
     for fact in &repo.test_facts {
-        if fact.kind == FactKind::UnscopedTestIo {
-            push_unscoped_test_io_finding(fact, findings);
+        match fact.kind {
+            FactKind::UnscopedTestIo => push_unscoped_test_io_finding(fact, findings),
+            FactKind::TestSpawnsProcess => push_test_spawns_process_finding(fact, findings),
+            FactKind::HostImport
+            | FactKind::HostGlobal
+            | FactKind::UnsafeEscape
+            | FactKind::ConsoleOutput
+            | FactKind::AsyncConstruct
+            | FactKind::InlineTest
+            | FactKind::LintSuppression
+            | FactKind::Deprecation => {}
         }
     }
 }
@@ -196,6 +218,7 @@ fn check_unit_facts(unit: &Unit, role: Role, findings: &mut Vec<Finding>) {
                 });
             }
             FactKind::UnscopedTestIo => push_unscoped_test_io_finding(fact, findings),
+            FactKind::TestSpawnsProcess => push_test_spawns_process_finding(fact, findings),
         }
     }
 }
