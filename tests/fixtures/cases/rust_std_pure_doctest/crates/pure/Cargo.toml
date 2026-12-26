@@ -1,0 +1,11 @@
+[package]
+name = "pure"
+version = "0.1.0"
+edition = "2024"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[package.metadata.arch]
+role = "domain"
+no_std = false

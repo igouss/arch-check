@@ -1,0 +1,9 @@
+[lints]
+async_in_domain = "warn"
+
+[[unit]]
+name = "core"
+path = "."
+language = "typescript"
+role = "domain"
+files = ["src/core.ts"]
