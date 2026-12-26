@@ -1,7 +1,12 @@
 #![no_std]
-// implementation comments are permitted
-pub(crate) fn internal_a() -> &'static str { "unsafe { println!(\"hi\"); std::fs::read }" }
-pub(crate) fn internal_b() {}
-pub(crate) fn internal_c() {}
-pub fn alpha() {}
-pub fn beta() {}
+
+// Comments mentioning unsafe operations, async tasks, or print labels remain allowed.
+pub struct PolicySummary {
+    pub label: &'static str,
+}
+
+pub fn describe_policy() -> PolicySummary {
+    PolicySummary {
+        label: "Keep domain logic safe, synchronous, and free of stdio or host I/O.",
+    }
+}

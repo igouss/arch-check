@@ -88,7 +88,7 @@ fn all_cross_language_negative_fixtures_fail_with_expected_lints() {
 }
 
 #[test]
-fn ast_extractors_avoid_false_positives_on_strings_comments_and_private_items() {
+fn ast_extractors_avoid_false_positives_on_strings_comments_and_properties() {
     let fixture = case_fixture("false_positives_clean");
     let output = Command::new(bin())
         .arg("check")
