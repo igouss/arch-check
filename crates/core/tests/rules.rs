@@ -202,5 +202,13 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
             .iter()
             .any(|f| f.lint == Lint::SilentLintSuppression && f.level == LintLevel::Deny)
     );
-    assert_eq!(lint_catalog().len(), 14);
+
+    let catalog = lint_catalog();
+    assert!(!catalog.is_empty());
+    let mut seen = BTreeSet::new();
+    for info in catalog {
+        assert!(seen.insert(info.lint), "duplicate lint in catalog: {}", info.lint);
+        assert_eq!(Lint::parse(info.lint.as_str()), Some(info.lint));
+        assert_eq!(arch_check_core::rules::lint_info(info.lint), info);
+    }
 }

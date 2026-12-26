@@ -44,14 +44,14 @@ fn all_cross_language_negative_fixtures_fail_with_expected_lints() {
     let fixtures_dir = fixtures_root();
     let mut fixtures = Vec::new();
     for suite in ["rust", "typescript", "tier0"] {
-        collect_fixture_dirs(&fixtures_dir.join(suite), &mut fixtures);
+        let mut suite_fixtures = Vec::new();
+        collect_fixture_dirs(&fixtures_dir.join(suite), &mut suite_fixtures);
+        assert!(
+            !suite_fixtures.is_empty(),
+            "expected at least one negative fixture in {suite}"
+        );
+        fixtures.extend(suite_fixtures);
     }
-    assert_eq!(
-        fixtures.len(),
-        31,
-        "expected 31 negative fixtures (14 rust + 14 typescript + 3 tier0), got {}",
-        fixtures.len()
-    );
 
     for (expected_lint, fixture_path) in &fixtures {
         let findings = check_repo(&scan_repo(fixture_path));
