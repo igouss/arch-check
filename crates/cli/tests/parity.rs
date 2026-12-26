@@ -13,9 +13,8 @@ fn repo_root() -> PathBuf {
         .expect("canonical repo root")
 }
 
-/// covers: F7.4
 #[test]
-fn all_cross_language_negative_fixtures_fail_with_expected_rule_ids() {
+fn all_cross_language_negative_fixtures_fail_with_expected_lints() {
     let fixtures_dir = repo_root().join("tests/fixtures");
     let output = Command::new(bin())
         .arg("fixtures")
@@ -34,7 +33,6 @@ fn all_cross_language_negative_fixtures_fail_with_expected_rule_ids() {
     );
 }
 
-/// covers: F1.1, F1.2, F3.3, F5.3
 #[test]
 fn ast_extractors_avoid_false_positives_on_strings_comments_and_private_items() {
     let tmp = std::env::temp_dir().join("arch-check-fp-test");
@@ -49,7 +47,6 @@ fn ast_extractors_avoid_false_positives_on_strings_comments_and_private_items() 
     )
     .unwrap();
 
-    // TypeScript clean package with strings/comments/member-access that would trip naive regexes
     fs::write(
         tmp.join("packages/clean/package.json"),
         r#"{"name":"clean-ts","arch":{"role":"domain","maxExports":2}}"#,
@@ -69,7 +66,6 @@ export type MenuList = Array<string>
     )
     .unwrap();
 
-    // Rust clean crate with pub(crate) items, strings mentioning unsafe/println!, and synced clippy.toml
     fs::write(
         tmp.join("crates/clean/Cargo.toml"),
         "[package]\nname = \"clean-rs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lints]\nworkspace = true\n[package.metadata.arch]\nrole = \"domain\"\nmax_pub_items = 2\n",
@@ -87,7 +83,6 @@ pub fn beta() {}
     )
     .unwrap();
 
-    // Sync ambient clippy.toml first, then check
     let sync = Command::new(bin())
         .arg("ambient")
         .arg(&tmp)
@@ -112,9 +107,8 @@ pub fn beta() {}
     assert!(stdout.contains("\"ok\": true"));
 }
 
-/// covers: F1.1
 #[test]
-fn external_extractor_plugin_enforces_rules_for_arbitrary_language() {
+fn external_extractor_plugin_enforces_lints_for_arbitrary_language() {
     let tmp = std::env::temp_dir().join("arch-check-plugin-test");
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(tmp.join("foundations")).unwrap();
@@ -144,14 +138,13 @@ command = ["python3", "-c", "import json,sys; d=json.load(sys.stdin); facts=[{'k
         .expect("run check with plugin");
     let stderr = String::from_utf8_lossy(&output.stderr);
     let _ = fs::remove_dir_all(&tmp);
-    assert!(!output.status.success(), "plugin should have flagged F1.1");
+    assert!(!output.status.success(), "plugin should have flagged impure_core");
     assert!(
-        stderr.contains("F1.1 svc/src/model.py:1"),
-        "expected F1.1 finding from external extractor, got: {stderr}"
+        stderr.contains("error[arch::impure_core] svc/src/model.py:1"),
+        "expected impure_core finding from external extractor, got: {stderr}"
     );
 }
 
-/// covers: F1.1, F2.12, F1.2
 #[test]
 fn blood_tree_sitter_catches_needs_and_inline_tests_without_string_false_positives() {
     let tmp = std::env::temp_dir().join("arch-check-blood-cst-test");
@@ -207,12 +200,20 @@ fn blood_tree_sitter_catches_needs_and_inline_tests_without_string_false_positiv
         !stderr.contains("packages/clean"),
         "false positive on clean Blood file: {stderr}"
     );
-    assert!(stderr.contains("F1.1 packages/bad/src/lib.blood:1"), "missing F1.1: {stderr}");
-    assert!(stderr.contains("F2.12 packages/bad/src/lib.blood:2"), "missing F2.12: {stderr}");
-    assert!(stderr.contains("F1.2 packages/bad/src/lib.blood:3"), "missing F1.2 on dangling ffi_adr: {stderr}");
+    assert!(
+        stderr.contains("error[arch::impure_core] packages/bad/src/lib.blood:1"),
+        "missing impure_core: {stderr}"
+    );
+    assert!(
+        stderr.contains("error[arch::inline_core_tests] packages/bad/src/lib.blood:2"),
+        "missing inline_core_tests: {stderr}"
+    );
+    assert!(
+        stderr.contains("error[arch::unsafe_escape] packages/bad/src/lib.blood:3"),
+        "missing unsafe_escape on pure core unit: {stderr}"
+    );
 }
 
-/// covers: F4.2
 #[test]
 fn rust_workspace_outside_crates_and_renamed_deps_are_checked() {
     let tmp = std::env::temp_dir().join("arch-check-root-ws-test");
@@ -243,12 +244,12 @@ fn rust_workspace_outside_crates_and_renamed_deps_are_checked() {
 
     assert!(!output.status.success());
     assert!(
-        stderr.contains("F4.2 core-pkg/Cargo.toml") && stderr.contains("reqwest"),
-        "expected F4.2 naming unwrapped package reqwest, got: {stderr}"
+        stderr.contains("error[arch::unlisted_domain_dep] core-pkg/Cargo.toml")
+            && stderr.contains("reqwest"),
+        "expected unlisted_domain_dep naming reqwest, got: {stderr}"
     );
 }
 
-/// covers: F1.1, F1.5, F2.12
 #[test]
 fn rust_std_pure_opt_in_and_cfg_doctest_pass_without_false_positives() {
     let tmp = std::env::temp_dir().join("arch-check-doctest-nostd-test");
@@ -279,4 +280,68 @@ fn rust_std_pure_opt_in_and_cfg_doctest_pass_without_false_positives() {
         output.status.success(),
         "unexpected failure on std-pure + #[cfg(doctest)]:\nstdout: {stdout}\nstderr: {stderr}"
     );
+}
+
+#[test]
+fn clippy_style_cli_flags_toml_config_and_explain_work_end_to_end() {
+    let tmp = std::env::temp_dir().join("arch-check-clippy-flags-test");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("foundations")).unwrap();
+    fs::create_dir_all(tmp.join("src")).unwrap();
+
+    fs::write(
+        tmp.join("foundations/arch.toml"),
+        "[lints]\nasync_in_domain = \"warn\"\n\n[[unit]]\nname = \"core\"\npath = \".\"\nlanguage = \"typescript\"\nrole = \"domain\"\nfiles = [\"src/core.ts\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("src/core.ts"),
+        "export async function run(): Promise<number> { return 1 }\n",
+    )
+    .unwrap();
+
+    // Config sets `async_in_domain = "warn"`: succeeds with warning.
+    let warn_run = Command::new(bin())
+        .arg("check")
+        .arg(&tmp)
+        .output()
+        .expect("run warn check");
+    let warn_stderr = String::from_utf8_lossy(&warn_run.stderr);
+    assert!(warn_run.status.success(), "warn should pass: {warn_stderr}");
+    assert!(
+        warn_stderr.contains("warning[arch::async_in_domain]"),
+        "expected warning diagnostic: {warn_stderr}"
+    );
+
+    // `-D warnings` turns warning into failure.
+    let deny_warn = Command::new(bin())
+        .args(["check", tmp.to_str().unwrap(), "-D", "warnings"])
+        .output()
+        .expect("run -D warnings");
+    assert!(
+        !deny_warn.status.success(),
+        "-D warnings must fail on warnings"
+    );
+    assert!(
+        String::from_utf8_lossy(&deny_warn.stderr).contains("error[arch::async_in_domain]")
+    );
+
+    // `-A arch::purity` silences the entire purity group.
+    let allow_run = Command::new(bin())
+        .args(["check", tmp.to_str().unwrap(), "-A", "arch::purity"])
+        .output()
+        .expect("run -A purity");
+    assert!(allow_run.status.success());
+    assert!(String::from_utf8_lossy(&allow_run.stderr).trim().is_empty());
+
+    // `arch-check explain impure_core` describes the lint cleanly.
+    let explain = Command::new(bin())
+        .args(["explain", "impure_core"])
+        .output()
+        .expect("run explain");
+    let explain_out = String::from_utf8_lossy(&explain.stdout);
+    let _ = fs::remove_dir_all(&tmp);
+    assert!(explain.status.success());
+    assert!(explain_out.contains("Lint:        arch::impure_core"));
+    assert!(explain_out.contains("Group:       arch::purity"));
 }

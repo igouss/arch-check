@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::ir::{Language, RepoSnapshot, Role, Unit};
-use crate::rules::{Finding, RuleId};
+use crate::rules::{Finding, Lint, LintLevel};
 
 fn matches_confined_pattern(pattern: &str, dep: &str) -> bool {
     if let Some(prefix) = pattern.strip_suffix('*') {
@@ -24,7 +24,8 @@ pub fn check_graph(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
     if repo.blood_config.present {
         if !repo.blood_config.has_arch_toml || repo.blood_config.arch_toml_empty {
             findings.push(Finding {
-                rule: RuleId::F1_5,
+                lint: Lint::MissingUnitMetadata,
+                level: LintLevel::Deny,
                 path: String::from("foundations/arch.toml"),
                 line: None,
                 message: String::from(
@@ -34,7 +35,8 @@ pub fn check_graph(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
         }
         if !repo.blood_config.has_blood_lint_json || !repo.blood_config.blood_lint_lexicon_enabled {
             findings.push(Finding {
-                rule: RuleId::F1_5,
+                lint: Lint::MissingUnitMetadata,
+                level: LintLevel::Deny,
                 path: String::from("blood-lint.json"),
                 line: None,
                 message: String::from("Enable `\"lexicon\": true` in `blood-lint.json`."),
@@ -95,7 +97,8 @@ fn dfs_cycle<'a>(
                     let key = cycle_nodes.join(" -> ");
                     if reported.insert(key.clone()) {
                         findings.push(Finding {
-                            rule: RuleId::F4_3,
+                            lint: Lint::CyclicDependency,
+                            level: LintLevel::Deny,
                             path: unit.manifest_path.clone(),
                             line: None,
                             message: format!(
@@ -153,7 +156,8 @@ fn check_unit_metadata(unit: &Unit, findings: &mut Vec<Finding>) {
             }
         };
         findings.push(Finding {
-            rule: RuleId::F1_5,
+            lint: Lint::MissingUnitMetadata,
+            level: LintLevel::Deny,
             path: unit.manifest_path.clone(),
             line: None,
             message: String::from(fix),
@@ -165,7 +169,8 @@ fn check_unit_metadata(unit: &Unit, findings: &mut Vec<Finding>) {
             Language::Rust => {
                 if !unit.has_workspace_lints {
                     findings.push(Finding {
-                        rule: RuleId::F1_5,
+                        lint: Lint::MissingUnitMetadata,
+                        level: LintLevel::Deny,
                         path: unit.manifest_path.clone(),
                         line: None,
                         message: String::from(
@@ -177,7 +182,8 @@ fn check_unit_metadata(unit: &Unit, findings: &mut Vec<Finding>) {
             Language::TypeScript => {
                 if !unit.has_tsconfig {
                     findings.push(Finding {
-                        rule: RuleId::F1_5,
+                        lint: Lint::MissingUnitMetadata,
+                        level: LintLevel::Deny,
                         path: unit.manifest_path.clone(),
                         line: None,
                         message: String::from(
@@ -194,7 +200,8 @@ fn check_unit_metadata(unit: &Unit, findings: &mut Vec<Finding>) {
         let valid_port = unit.port.as_deref().is_some_and(|p| p.contains("::"));
         if !valid_port {
             findings.push(Finding {
-                rule: RuleId::F4_6,
+                lint: Lint::MissingAdapterMetadata,
+                level: LintLevel::Deny,
                 path: unit.manifest_path.clone(),
                 line: None,
                 message: String::from(
@@ -218,7 +225,8 @@ fn check_unit_deps(
             if let Some(dep_role) = dep_unit.role {
                 if dep_role.is_testing() && role != Role::Test {
                     findings.push(Finding {
-                        rule: RuleId::F4_4,
+                        lint: Lint::TestDepInProd,
+                        level: LintLevel::Deny,
                         path: unit.manifest_path.clone(),
                         line: None,
                         message: format!(
@@ -228,7 +236,8 @@ fn check_unit_deps(
                 }
                 if !role.allows_workspace_dep(dep_role) {
                     findings.push(Finding {
-                        rule: RuleId::F4_1,
+                        lint: Lint::ForbiddenWorkspaceDep,
+                        level: LintLevel::Deny,
                         path: unit.manifest_path.clone(),
                         line: None,
                         message: format!(
@@ -243,7 +252,8 @@ fn check_unit_deps(
                     && dep_unit.context != unit.context
                 {
                     findings.push(Finding {
-                        rule: RuleId::F4_1,
+                        lint: Lint::ForbiddenWorkspaceDep,
+                        level: LintLevel::Deny,
                         path: unit.manifest_path.clone(),
                         line: None,
                         message: format!(
@@ -257,7 +267,8 @@ fn check_unit_deps(
                 {
                     let target_ctx = dep_unit.context.as_deref().unwrap_or("<ctx>");
                     findings.push(Finding {
-                        rule: RuleId::F4_6,
+                        lint: Lint::MissingAdapterMetadata,
+                        level: LintLevel::Deny,
                         path: unit.manifest_path.clone(),
                         line: None,
                         message: format!(
@@ -269,11 +280,12 @@ fn check_unit_deps(
         } else {
             if role.is_pure_core() && !domain_allow.contains(dep_name.as_str()) {
                 findings.push(Finding {
-                    rule: RuleId::F4_2,
+                    lint: Lint::UnlistedDomainDep,
+                    level: LintLevel::Deny,
                     path: unit.manifest_path.clone(),
                     line: None,
                     message: format!(
-                        "Remove external dependency \"{dep_name}\" from {} or allow-list it in `foundations/domain-deps.txt` via ADR.",
+                        "Remove external dependency \"{dep_name}\" from {} or allow-list it in `foundations/domain-deps.txt`.",
                         role.as_str()
                     ),
                 });
@@ -283,7 +295,8 @@ fn check_unit_deps(
                     && !unit_matches_adapter(unit, &rule.adapter)
                 {
                     findings.push(Finding {
-                        rule: RuleId::F4_5,
+                        lint: Lint::LeakedConfinedDep,
+                        level: LintLevel::Deny,
                         path: unit.manifest_path.clone(),
                         line: None,
                         message: format!(
@@ -324,7 +337,8 @@ fn check_entry_quanta(
             .unwrap_or("");
         if !entry_contexts.contains(port_ctx) || !entry_contexts.contains(calls_ctx) {
             findings.push(Finding {
-                rule: RuleId::F4_7,
+                lint: Lint::CrossQuantumSyncCall,
+                level: LintLevel::Deny,
                 path: unit.manifest_path.clone(),
                 line: None,
                 message: format!(

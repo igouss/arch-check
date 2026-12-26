@@ -29,7 +29,9 @@ pub fn sync_rust_ambient(root: &Path) -> Result<usize, String> {
         let generated = render_rust_ambient(&unit.name, &authorities);
         let next = merge_clippy_ambient(&existing, &generated);
         fs::write(&clippy_path, next)
-            .map_err(|err| format!("F5.3 {clippy_rel}: Failed to write clippy.toml ({err})."))?;
+            .map_err(|err| {
+                format!("error[arch::ungranted_ambient_authority] {clippy_rel}: Failed to write clippy.toml ({err}).")
+            })?;
         updated += 1;
     }
 

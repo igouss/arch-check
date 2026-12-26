@@ -256,4 +256,5 @@ pub struct RepoSnapshot {
     pub ambient_authorities: Vec<AmbientAuthority>,
     pub confined_rules: Vec<ConfinedRule>,
     pub blood_config: BloodConfig,
+    pub lint_config: crate::rules::LintConfig,
 }

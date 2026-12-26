@@ -77,6 +77,8 @@ struct ExtractorsFile {
 #[derive(Deserialize, Default)]
 struct ArchTomlFile {
     #[serde(default)]
+    lints: BTreeMap<String, String>,
+    #[serde(default)]
     unit: Vec<ArchTomlUnit>,
 }
 
@@ -235,12 +237,47 @@ fn load_external_extractors(root: &Path) -> Vec<ExternalExtractor> {
         .unwrap_or_default()
 }
 
+fn load_lint_config(root: &Path) -> arch_check_core::LintConfig {
+    let mut cfg = arch_check_core::LintConfig::default();
+    let path = root.join("foundations/arch.toml");
+    let Ok(content) = fs::read_to_string(path) else {
+        return cfg;
+    };
+    let Ok(parsed) = toml::from_str::<ArchTomlFile>(&content) else {
+        return cfg;
+    };
+    // Apply from broadest (`all`) -> groups -> individual lints so specific settings win.
+    let mut groups = Vec::new();
+    let mut singles = Vec::new();
+    for (target, raw_level) in &parsed.lints {
+        let Some(level) = arch_check_core::LintLevel::parse(raw_level) else {
+            continue;
+        };
+        let norm = target.trim().strip_prefix("arch::").unwrap_or(target.trim());
+        if norm == "all" || norm == "warnings" {
+            let _ = cfg.apply(target, level);
+        } else if arch_check_core::rules::LintGroup::parse(norm).is_some() {
+            groups.push((target.as_str(), level));
+        } else {
+            singles.push((target.as_str(), level));
+        }
+    }
+    for (target, level) in groups {
+        let _ = cfg.apply(target, level);
+    }
+    for (target, level) in singles {
+        let _ = cfg.apply(target, level);
+    }
+    cfg
+}
+
 pub fn scan_repo(root: &Path) -> RepoSnapshot {
     let external_extractors = load_external_extractors(root);
     let mut snapshot = RepoSnapshot {
         domain_deps_allow: load_domain_deps(root),
         ambient_authorities: load_ambient(root),
         confined_rules: load_confined(root),
+        lint_config: load_lint_config(root),
         ..RepoSnapshot::default()
     };
 
@@ -822,7 +859,7 @@ fn scan_arch_toml_and_blood(
         }
     }
 
-    // Resolve relative/local imports between Tier-0 file units so F4.1 enforces role boundaries.
+    // Resolve relative/local imports between Tier-0 file units so `forbidden_workspace_dep` enforces role boundaries.
     for (unit_idx, from_rel, imports) in tier0_imports {
         let from_unit_name = units[unit_idx].name.clone();
         for imp in imports {
@@ -835,7 +872,7 @@ fn scan_arch_toml_and_blood(
         }
     }
 
-    // Any Blood workspace member missing from foundations/arch.toml triggers F1.5.
+    // Any Blood workspace member missing from foundations/arch.toml triggers `missing_unit_metadata`.
     if let Ok(ws_text) = fs::read_to_string(&workspace_blood) {
         for member in parse_workspace_members(&ws_text) {
             let norm = member.trim_matches('/').to_owned();

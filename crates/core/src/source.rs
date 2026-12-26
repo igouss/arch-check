@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use crate::ambient::render_rust_ambient;
 use crate::ir::{AmbientAuthority, FactKind, Language, RepoSnapshot, Role, SourceFact, Unit};
-use crate::rules::{Finding, RuleId};
+use crate::rules::{Finding, Lint, LintLevel};
 
 pub const DEFAULT_MAX_PUB_ITEMS: usize = 12;
 
@@ -34,7 +34,8 @@ fn check_unit_purity_and_surface(unit: &Unit, role: Role, findings: &mut Vec<Fin
                         .clone()
                         .unwrap_or_else(|| unit.manifest_path.clone());
                     findings.push(Finding {
-                        rule: RuleId::F1_1,
+                        lint: Lint::ImpureCore,
+                        level: LintLevel::Deny,
                         path,
                         line: None,
                         message: String::from(
@@ -46,7 +47,8 @@ fn check_unit_purity_and_surface(unit: &Unit, role: Role, findings: &mut Vec<Fin
             Language::Blood => {
                 if !unit.caps.is_empty() {
                     findings.push(Finding {
-                        rule: RuleId::F1_1,
+                        lint: Lint::ImpureCore,
+                        level: LintLevel::Deny,
                         path: unit.manifest_path.clone(),
                         line: None,
                         message: format!(
@@ -64,7 +66,8 @@ fn check_unit_purity_and_surface(unit: &Unit, role: Role, findings: &mut Vec<Fin
     if matches!(role, Role::Domain | Role::Kit) {
         for test_file in &unit.src_test_files {
             findings.push(Finding {
-                rule: RuleId::F2_12,
+                lint: Lint::InlineCoreTests,
+                level: LintLevel::Deny,
                 path: test_file.clone(),
                 line: None,
                 message: String::from(
@@ -79,7 +82,8 @@ fn check_unit_purity_and_surface(unit: &Unit, role: Role, findings: &mut Vec<Fin
         for entry in &unit.entry_exports {
             if entry.count > limit {
                 findings.push(Finding {
-                    rule: RuleId::F3_3,
+                    lint: Lint::ExcessivePublicApi,
+                    level: LintLevel::Deny,
                     path: entry.path.clone(),
                     line: None,
                     message: format!(
@@ -113,7 +117,8 @@ fn check_unit_facts(
             FactKind::HostImport => {
                 if role.is_pure_core() {
                     findings.push(Finding {
-                        rule: RuleId::F1_1,
+                        lint: Lint::ImpureCore,
+                        level: LintLevel::Deny,
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
@@ -127,7 +132,8 @@ fn check_unit_facts(
             FactKind::HostGlobal => {
                 if role.is_pure_core() {
                     findings.push(Finding {
-                        rule: RuleId::F1_1,
+                        lint: Lint::ImpureCore,
+                        level: LintLevel::Deny,
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
@@ -141,7 +147,8 @@ fn check_unit_facts(
             FactKind::UnsafeEscape => {
                 if role != Role::Checks && !ffi_exempt {
                     findings.push(Finding {
-                        rule: RuleId::F1_2,
+                        lint: Lint::UnsafeEscape,
+                        level: LintLevel::Deny,
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
@@ -154,7 +161,8 @@ fn check_unit_facts(
             FactKind::ConsoleOutput => {
                 if role.is_core_no_console() {
                     findings.push(Finding {
-                        rule: RuleId::F2_3,
+                        lint: Lint::ConsoleOutputInCore,
+                        level: LintLevel::Deny,
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
@@ -168,7 +176,8 @@ fn check_unit_facts(
             FactKind::AsyncConstruct => {
                 if role == Role::Domain {
                     findings.push(Finding {
-                        rule: RuleId::F2_9,
+                        lint: Lint::AsyncInDomain,
+                        level: LintLevel::Deny,
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
@@ -181,7 +190,8 @@ fn check_unit_facts(
             FactKind::InlineTest => {
                 if matches!(role, Role::Domain | Role::Kit) {
                     findings.push(Finding {
-                        rule: RuleId::F2_12,
+                        lint: Lint::InlineCoreTests,
+                        level: LintLevel::Deny,
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: String::from(
@@ -193,7 +203,8 @@ fn check_unit_facts(
             FactKind::LintSuppression => {
                 if role.is_pure_core() {
                     findings.push(Finding {
-                        rule: RuleId::F3_1,
+                        lint: Lint::SilentLintSuppression,
+                        level: LintLevel::Deny,
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
@@ -207,7 +218,8 @@ fn check_unit_facts(
             FactKind::Deprecation => {
                 if role != Role::Checks {
                     findings.push(Finding {
-                        rule: RuleId::F3_2,
+                        lint: Lint::CompatShim,
+                        level: LintLevel::Deny,
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: String::from(
@@ -256,7 +268,8 @@ fn check_ambient_fact(
         };
         if matched {
             findings.push(Finding {
-                rule: RuleId::F5_3,
+                lint: Lint::UngrantedAmbientAuthority,
+                level: LintLevel::Deny,
                 path: fact.path.clone(),
                 line: Some(fact.line),
                 message: format!(
@@ -287,7 +300,8 @@ fn check_unit_ambient_config(
                 let actual = unit.clippy_toml_content.as_deref().unwrap_or("");
                 if !actual.contains(&expected) {
                     findings.push(Finding {
-                        rule: RuleId::F5_3,
+                        lint: Lint::UngrantedAmbientAuthority,
+                        level: LintLevel::Deny,
                         path: clippy_path.clone(),
                         line: None,
                         message: String::from(
@@ -304,7 +318,8 @@ fn check_unit_ambient_config(
                         && !auth.granted.iter().any(|g| g == &unit.name)
                     {
                         findings.push(Finding {
-                            rule: RuleId::F5_3,
+                            lint: Lint::UngrantedAmbientAuthority,
+                            level: LintLevel::Deny,
                             path: unit.manifest_path.clone(),
                             line: None,
                             message: format!(

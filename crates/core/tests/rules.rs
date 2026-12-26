@@ -9,7 +9,7 @@ use arch_check_core::ir::{
     AmbientAuthority, BloodConfig, ConfinedRule, EntryExports, FactKind, Language, RepoSnapshot,
     Role, SourceFact, Unit,
 };
-use arch_check_core::{RuleId, check_repo, render_rust_ambient, rule_catalog};
+use arch_check_core::{Lint, LintConfig, LintLevel, check_repo, lint_catalog, render_rust_ambient};
 
 fn base_unit(name: &str, language: Language, role: Role) -> Unit {
     Unit {
@@ -43,9 +43,8 @@ fn base_unit(name: &str, language: Language, role: Role) -> Unit {
     }
 }
 
-/// covers: F4.1, F4.2, F4.5
 #[test]
-fn graph_rules_apply_identically_across_any_language() {
+fn graph_lints_apply_identically_across_any_language() {
     for lang in [
         Language::Rust,
         Language::TypeScript,
@@ -71,16 +70,24 @@ fn graph_rules_apply_identically_across_any_language() {
             ..RepoSnapshot::default()
         };
 
-        let rules: BTreeSet<RuleId> = check_repo(&repo).into_iter().map(|f| f.rule).collect();
-        assert!(rules.contains(&RuleId::F4_1), "F4.1 missing for {lang:?}");
-        assert!(rules.contains(&RuleId::F4_2), "F4.2 missing for {lang:?}");
-        assert!(rules.contains(&RuleId::F4_5), "F4.5 missing for {lang:?}");
+        let lints: BTreeSet<Lint> = check_repo(&repo).into_iter().map(|f| f.lint).collect();
+        assert!(
+            lints.contains(&Lint::ForbiddenWorkspaceDep),
+            "forbidden_workspace_dep missing for {lang:?}"
+        );
+        assert!(
+            lints.contains(&Lint::UnlistedDomainDep),
+            "unlisted_domain_dep missing for {lang:?}"
+        );
+        assert!(
+            lints.contains(&Lint::LeakedConfinedDep),
+            "leaked_confined_dep missing for {lang:?}"
+        );
     }
 }
 
-/// covers: F1.1, F1.2, F2.3, F2.9, F3.1, F3.2, F3.3, F5.3
 #[test]
-fn source_fact_rules_enforce_full_parity_regardless_of_language() {
+fn source_fact_lints_enforce_full_parity_regardless_of_language() {
     for lang in [
         Language::Rust,
         Language::TypeScript,
@@ -148,26 +155,85 @@ fn source_fact_rules_enforce_full_parity_regardless_of_language() {
             ..RepoSnapshot::default()
         };
 
-        let rules: BTreeSet<RuleId> = check_repo(&repo).into_iter().map(|f| f.rule).collect();
+        let lints: BTreeSet<Lint> = check_repo(&repo).into_iter().map(|f| f.lint).collect();
         for expected in [
-            RuleId::F1_1,
-            RuleId::F1_2,
-            RuleId::F2_3,
-            RuleId::F2_9,
-            RuleId::F3_1,
-            RuleId::F3_2,
-            RuleId::F3_3,
-            RuleId::F5_3,
+            Lint::ImpureCore,
+            Lint::UnsafeEscape,
+            Lint::ConsoleOutputInCore,
+            Lint::AsyncInDomain,
+            Lint::SilentLintSuppression,
+            Lint::CompatShim,
+            Lint::ExcessivePublicApi,
+            Lint::UngrantedAmbientAuthority,
         ] {
             assert!(
-                rules.contains(&expected),
-                "expected {expected} for {lang:?}, got {rules:?}"
+                lints.contains(&expected),
+                "expected {expected} for {lang:?}, got {lints:?}"
             );
         }
     }
 }
 
-/// covers: F5.3
+#[test]
+fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
+    let mut unit = base_unit("core", Language::Rust, Role::Domain);
+    unit.max_pub_items = Some(1);
+    unit.entry_exports = vec![EntryExports {
+        path: String::from("src/lib.rs"),
+        count: 4,
+    }];
+    unit.facts = vec![
+        SourceFact {
+            kind: FactKind::AsyncConstruct,
+            path: String::from("src/lib.rs"),
+            line: 2,
+            detail: String::from("async"),
+        },
+        SourceFact {
+            kind: FactKind::Deprecation,
+            path: String::from("src/lib.rs"),
+            line: 3,
+            detail: String::from("#[deprecated]"),
+        },
+    ];
+
+    let mut cfg = LintConfig::default();
+    assert!(cfg.apply("arch::purity", LintLevel::Allow).is_ok());
+    assert!(cfg.apply("excessive_public_api", LintLevel::Warn).is_ok());
+    assert!(cfg.apply("unknown_lint", LintLevel::Deny).is_err());
+
+    let repo = RepoSnapshot {
+        units: vec![unit.clone()],
+        lint_config: cfg.clone(),
+        ..RepoSnapshot::default()
+    };
+    let findings = check_repo(&repo);
+    assert!(!findings.iter().any(|f| f.lint == Lint::AsyncInDomain));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.lint == Lint::ExcessivePublicApi && f.level == LintLevel::Warn)
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.lint == Lint::CompatShim && f.level == LintLevel::Deny)
+    );
+
+    // `-D warnings` promotes Warn -> Deny.
+    assert!(cfg.apply("warnings", LintLevel::Deny).is_ok());
+    let promoted = check_repo(&RepoSnapshot {
+        units: vec![unit],
+        lint_config: cfg,
+        ..RepoSnapshot::default()
+    });
+    assert!(
+        promoted
+            .iter()
+            .any(|f| f.lint == Lint::ExcessivePublicApi && f.level == LintLevel::Deny)
+    );
+}
+
 #[test]
 fn rust_ambient_renderer_excludes_granted_authorities() {
     let auths = vec![AmbientAuthority {
@@ -185,6 +251,5 @@ fn rust_ambient_renderer_excludes_granted_authorities() {
     let granted = render_rust_ambient("clock-adapter", &auths);
     assert!(!granted.contains("std::time::SystemTime::now"));
     assert!(!granted.contains("std::fs::File"));
-    assert!(!rule_catalog().is_empty());
+    assert_eq!(lint_catalog().len(), 18);
 }
-

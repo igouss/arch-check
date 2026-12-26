@@ -1,4 +1,4 @@
-# Ambient authority grants for Rust crates (F5.3)
+# Ambient authority grants for Rust crates (`arch::ungranted_ambient_authority`)
 # `arch-check ambient` syncs per-crate clippy.toml disallow lists from this file.
 
 [[authority]]

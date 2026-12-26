@@ -12,7 +12,7 @@ check:
 check-list:
     cargo run -p arch-check -- list
 
-# Sync per-crate clippy.toml ambient-authority disallow lists (F5.3)
+# Sync per-crate clippy.toml ambient-authority disallow lists (arch::ungranted_ambient_authority)
 ambient:
     cargo run -p arch-check -- ambient .
 

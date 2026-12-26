@@ -20,18 +20,27 @@ extern crate alloc;
 mod ambient;
 mod graph;
 pub mod ir;
-mod rules;
+pub mod rules;
 mod source;
 
 use alloc::vec::Vec;
 
 pub use ambient::{merge_clippy_ambient, render_rust_ambient};
-pub use rules::{Enforcement, Finding, RuleId, RuleInfo, rule_catalog};
+pub use rules::{Finding, Lint, LintConfig, LintLevel, lint_catalog};
 
 #[must_use]
 pub fn check_repo(repo: &ir::RepoSnapshot) -> Vec<Finding> {
-    let mut findings = Vec::new();
-    graph::check_graph(repo, &mut findings);
-    source::check_sources(repo, &mut findings);
-    findings
+    let mut raw = Vec::new();
+    graph::check_graph(repo, &mut raw);
+    source::check_sources(repo, &mut raw);
+
+    let mut filtered = Vec::with_capacity(raw.len());
+    for mut finding in raw {
+        let level = repo.lint_config.level_for(finding.lint);
+        if level != LintLevel::Allow {
+            finding.level = level;
+            filtered.push(finding);
+        }
+    }
+    filtered
 }
