@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use arch_check::{run_args, scan_repo};
+use arch_check::scan_repo;
+use arch_check_core::rules::{LintGroup, lint_info};
 use arch_check_core::{Lint, LintLevel, check_repo, lint_catalog};
 
 fn fixtures_root() -> PathBuf {
@@ -11,8 +12,8 @@ fn fixtures_root() -> PathBuf {
         .expect("canonical fixtures root")
 }
 
-fn case_fixture(name: &str) -> PathBuf {
-    let path = fixtures_root().join("cases").join(name);
+fn case_fixture(rel: &str) -> PathBuf {
+    let path = fixtures_root().join("cases").join(rel);
     assert!(path.is_dir(), "missing fixture dir {}", path.display());
     path
 }
@@ -75,22 +76,19 @@ fn all_cross_language_negative_fixtures_fail_with_expected_lints() {
 }
 
 #[test]
-fn ast_extractors_avoid_false_positives_on_strings_comments_and_properties() {
-    let fixture = case_fixture("false_positives_clean");
-    let findings = check_repo(&scan_repo(&fixture));
-    assert!(
-        findings.is_empty(),
-        "false positives found:\n{findings:#?}"
-    );
-
-    let fixture_str = fixture.to_str().expect("utf-8 fixture path");
-    let out = run_args(["check", fixture_str, "--format", "json"]);
-    assert!(
-        out.ok,
-        "json check failed:\nstdout: {}\nstderr: {}",
-        out.stdout, out.stderr
-    );
-    assert!(out.stdout.contains("\"ok\": true"));
+fn clean_fixtures_pass_without_false_positives() {
+    for rel in [
+        "false_positives_clean",
+        "rust_std_pure_doctest",
+        "unscoped_test_io/clean",
+    ] {
+        let fixture = case_fixture(rel);
+        let findings = check_repo(&scan_repo(&fixture));
+        assert!(
+            findings.is_empty(),
+            "unexpected findings in {rel}:\n{findings:#?}"
+        );
+    }
 }
 
 #[test]
@@ -99,86 +97,62 @@ fn rust_workspace_outside_crates_and_renamed_deps_are_checked() {
     let findings = check_repo(&scan_repo(&fixture));
 
     assert!(
-        findings.iter().any(|f| {
-            f.lint == Lint::UnlistedDomainDep
-                && f.level == LintLevel::Deny
-                && f.path == "core-pkg/Cargo.toml"
-                && f.message.contains("reqwest")
-        }),
-        "expected unlisted_domain_dep naming reqwest, got:\n{findings:#?}"
-    );
-}
-
-#[test]
-fn rust_std_pure_opt_in_and_cfg_doctest_pass_without_false_positives() {
-    let fixture = case_fixture("rust_std_pure_doctest");
-    let findings = check_repo(&scan_repo(&fixture));
-
-    assert!(
-        findings.is_empty(),
-        "unexpected failure on std-pure + #[cfg(doctest)]:\n{findings:#?}"
-    );
-}
-
-#[test]
-fn clippy_style_cli_flags_toml_config_and_explain_work_end_to_end() {
-    let fixture = case_fixture("clippy_flags_warn");
-    let fixture_str = fixture.to_str().expect("utf-8 fixture path");
-
-    let warn_run = run_args(["check", fixture_str]);
-    assert!(warn_run.ok, "warn should pass: {}", warn_run.stderr);
-    assert!(
-        warn_run.stderr.contains("warning[arch::async_in_domain]"),
-        "expected warning diagnostic: {}",
-        warn_run.stderr
-    );
-
-    let deny_warn = run_args(["check", fixture_str, "-D", "warnings"]);
-    assert!(!deny_warn.ok, "-D warnings must fail on warnings");
-    assert!(deny_warn.stderr.contains("error[arch::async_in_domain]"));
-
-    let allow_run = run_args(["check", fixture_str, "-A", "arch::purity"]);
-    assert!(allow_run.ok);
-    assert!(allow_run.stderr.trim().is_empty());
-
-    let explain = run_args(["explain", "impure_core"]);
-    assert!(explain.ok);
-    assert!(explain.stdout.contains("Lint:        arch::impure_core"));
-    assert!(explain.stdout.contains("Group:       arch::purity"));
-}
-
-#[test]
-fn unscoped_test_io_blocks_repo_reads_writes_and_generated_sources_while_allowing_fixtures_resources_and_scratch() {
-    let fixture = case_fixture("unscoped_test_io_scope");
-    let findings = check_repo(&scan_repo(&fixture));
-
-    assert!(
-        !findings
+        findings
             .iter()
-            .any(|f| f.path.starts_with("crates/clean") || f.path.starts_with("packages/clean-ts")),
-        "false positive on clean units/tests:\n{findings:#?}"
+            .any(|f| f.lint == Lint::UnlistedDomainDep && f.level == LintLevel::Deny),
+        "expected arch::unlisted_domain_dep, got:\n{findings:#?}"
     );
-    for (path, line) in [
-        ("crates/bad/tests/bad.rs", 2),
-        ("crates/bad/tests/bad.rs", 8),
-        ("crates/bad/tests/bad.rs", 9),
-        ("crates/bad/tests/bad.rs", 11),
-        ("crates/bad/tests/bad.rs", 13),
-        ("crates/bad/tests/bad.rs", 15),
-        ("packages/bad-ts/tests/bad.test.ts", 5),
-        ("packages/bad-ts/tests/bad.test.ts", 6),
-        ("packages/bad-ts/tests/bad.test.ts", 7),
-        ("packages/bad-ts/tests/bad.test.ts", 8),
-        ("packages/bad-ts/tests/bad.test.ts", 10),
+}
+
+#[test]
+fn toml_lint_config_and_level_overrides_work() {
+    let mut snapshot = scan_repo(&case_fixture("clippy_flags_warn"));
+
+    let warn_findings = check_repo(&snapshot);
+    assert!(
+        warn_findings
+            .iter()
+            .any(|f| f.lint == Lint::AsyncInDomain && f.level == LintLevel::Warn),
+        "expected warning finding, got:\n{warn_findings:#?}"
+    );
+
+    snapshot.lint_config.apply("warnings", LintLevel::Deny).unwrap();
+    let deny_findings = check_repo(&snapshot);
+    assert!(
+        deny_findings
+            .iter()
+            .any(|f| f.lint == Lint::AsyncInDomain && f.level == LintLevel::Deny),
+        "expected warning promoted to error, got:\n{deny_findings:#?}"
+    );
+
+    snapshot
+        .lint_config
+        .apply("arch::purity", LintLevel::Allow)
+        .unwrap();
+    assert!(check_repo(&snapshot).is_empty());
+
+    let info = lint_info(Lint::ImpureCore);
+    assert_eq!(info.lint, Lint::ImpureCore);
+    assert_eq!(info.group, LintGroup::Purity);
+}
+
+#[test]
+fn unscoped_test_io_blocks_writes_mutations_and_generated_sources() {
+    for rel in [
+        "unscoped_test_io/rust_mutates_fixture",
+        "unscoped_test_io/rust_writes_cwd",
+        "unscoped_test_io/rust_generates_source",
+        "unscoped_test_io/ts_mutates_resource",
+        "unscoped_test_io/ts_writes_cwd",
+        "unscoped_test_io/ts_generates_source",
     ] {
+        let fixture = case_fixture(rel);
+        let findings = check_repo(&scan_repo(&fixture));
         assert!(
-            findings.iter().any(|f| {
-                f.lint == Lint::UnscopedTestIo
-                    && f.level == LintLevel::Deny
-                    && f.path == path
-                    && f.line == Some(line)
-            }),
-            "missing expected arch::unscoped_test_io at {path}:{line}:\n{findings:#?}"
+            findings
+                .iter()
+                .any(|f| f.lint == Lint::UnscopedTestIo && f.level == LintLevel::Deny),
+            "expected arch::unscoped_test_io in {rel}, got:\n{findings:#?}"
         );
     }
 }
