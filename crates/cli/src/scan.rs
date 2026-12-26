@@ -750,7 +750,10 @@ fn resolve_tier0_import(
 }
 
 fn is_test_source_path(rel: &str) -> bool {
-    if rel.split('/').any(|seg| seg == "fixtures") {
+    if rel
+        .split('/')
+        .any(|seg| seg == "fixtures" || seg == "resources")
+    {
         return false;
     }
     let path = Path::new(rel);
@@ -813,7 +816,7 @@ fn scan_test_files(
         };
         let analysis = extract::analyze_source(language, &rel, &content, true);
         for fact in analysis.facts {
-            if fact.kind == FactKind::TestReadsRepo {
+            if fact.kind == FactKind::UnscopedTestIo {
                 facts_out.push(fact);
             }
         }

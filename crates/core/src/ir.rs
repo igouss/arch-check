@@ -96,7 +96,7 @@ pub enum FactKind {
     InlineTest,
     LintSuppression,
     Deprecation,
-    TestReadsRepo,
+    UnscopedTestIo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

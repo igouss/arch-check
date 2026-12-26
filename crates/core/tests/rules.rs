@@ -109,7 +109,7 @@ fn source_fact_lints_enforce_full_parity_across_languages() {
         let repo = RepoSnapshot {
             units: vec![unit],
             test_facts: vec![SourceFact {
-                kind: FactKind::TestReadsRepo,
+                kind: FactKind::UnscopedTestIo,
                 path: String::from("tests/a"),
                 line: 3,
                 detail: String::from("read(\"src/a\")"),
@@ -125,7 +125,7 @@ fn source_fact_lints_enforce_full_parity_across_languages() {
             Lint::AsyncInDomain,
             Lint::SilentLintSuppression,
             Lint::CompatShim,
-            Lint::TestReadsRepoFiles,
+            Lint::UnscopedTestIo,
         ] {
             assert!(
                 lints.contains(&expected),

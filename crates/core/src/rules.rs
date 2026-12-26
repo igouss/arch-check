@@ -105,7 +105,7 @@ pub enum Lint {
     UnlistedDomainDep,
     CyclicDependency,
     TestDepInProd,
-    TestReadsRepoFiles,
+    UnscopedTestIo,
 }
 
 impl Lint {
@@ -124,7 +124,7 @@ impl Lint {
             Self::UnlistedDomainDep => "unlisted_domain_dep",
             Self::CyclicDependency => "cyclic_dependency",
             Self::TestDepInProd => "test_dep_in_prod",
-            Self::TestReadsRepoFiles => "test_reads_repo_files",
+            Self::UnscopedTestIo => "unscoped_test_io",
         }
     }
 
@@ -149,7 +149,7 @@ impl Lint {
             "unlisted_domain_dep" => Some(Self::UnlistedDomainDep),
             "cyclic_dependency" => Some(Self::CyclicDependency),
             "test_dep_in_prod" => Some(Self::TestDepInProd),
-            "test_reads_repo_files" => Some(Self::TestReadsRepoFiles),
+            "unscoped_test_io" => Some(Self::UnscopedTestIo),
             _ => None,
         }
     }
@@ -410,12 +410,12 @@ const CATALOG: [LintInfo; 13] = [
         typescript: Enforcement::Graph,
     },
     LintInfo {
-        lint: Lint::TestReadsRepoFiles,
+        lint: Lint::UnscopedTestIo,
         group: LintGroup::Structure,
         default_level: LintLevel::Deny,
-        summary: "Tests never read committed repo files outside `fixtures/` and temp dirs",
-        why: "Tests that read source code, manifests, or docs couple verification to file layout and implementation details instead of observable behavior.",
-        how_to_fix: "Test behavior through the public API using in-memory inputs, `fixtures/`, or temp directories; move structural checks into `arch-check`.",
+        summary: "Tests only read fixtures/resources/scratch and only write non-source data in isolated scratch dirs",
+        why: "Reading committed source files couples tests to file layout, writing outside isolated scratch dirs mutates the repo, and generating source/manifest code inline duplicates fixtures.",
+        how_to_fix: "Keep test inputs as fixed files in `fixtures/` or `resources/`, restrict runtime data writes to isolated temp/scratch dirs, and test observable behavior through the public API.",
         rust: Enforcement::Ast,
         typescript: Enforcement::Ast,
     },
@@ -441,6 +441,6 @@ pub const fn lint_info(lint: Lint) -> &'static LintInfo {
         Lint::UnlistedDomainDep => &CATALOG[9],
         Lint::CyclicDependency => &CATALOG[10],
         Lint::TestDepInProd => &CATALOG[11],
-        Lint::TestReadsRepoFiles => &CATALOG[12],
+        Lint::UnscopedTestIo => &CATALOG[12],
     }
 }

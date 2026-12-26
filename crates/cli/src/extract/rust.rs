@@ -3,7 +3,10 @@ use std::collections::BTreeSet;
 use arch_check_core::ir::{FactKind, SourceFact};
 use tree_sitter::{Node, Parser};
 
-use super::{FileAnalysis, compact_ws, is_allowed_test_read_path, line_of, node_text};
+use super::{
+    FileAnalysis, compact_ws, is_allowed_test_read_path, is_generated_source_or_manifest_path,
+    is_read_fixture_or_resource_path, is_scratch_path, line_of, node_text,
+};
 
 const HOST_IMPORT_PREFIXES: &[&str] = &[
     "std::fs",
@@ -20,6 +23,13 @@ const HOST_IMPORT_PREFIXES: &[&str] = &[
 
 const CONSOLE_MACROS: &[&str] = &["println", "eprintln", "print", "eprint", "dbg"];
 
+#[derive(Default)]
+struct TestIoScopes {
+    repo_anchors: BTreeSet<String>,
+    fixture_anchors: BTreeSet<String>,
+    generated_source_vars: BTreeSet<String>,
+}
+
 pub fn analyze(rel_path: &str, content: &str, is_test: bool) -> FileAnalysis {
     let mut analysis = FileAnalysis::default();
     let mut parser = Parser::new();
@@ -35,13 +45,13 @@ pub fn analyze(rel_path: &str, content: &str, is_test: bool) -> FileAnalysis {
     let root = tree.root_node();
     let src = content.as_bytes();
 
-    let repo_anchors = if is_test {
-        collect_repo_anchors(root, src)
+    let scopes = if is_test {
+        collect_test_io_scopes(root, src)
     } else {
-        BTreeSet::new()
+        TestIoScopes::default()
     };
 
-    visit(root, src, rel_path, is_test, &repo_anchors, &mut analysis);
+    visit(root, src, rel_path, is_test, &scopes, &mut analysis);
     analysis
 }
 
@@ -137,21 +147,49 @@ fn subtree_references_ident(node: Node<'_>, src: &[u8], targets: &BTreeSet<Strin
     false
 }
 
-fn collect_repo_anchors(root: Node<'_>, src: &[u8]) -> BTreeSet<String> {
-    let mut anchors = BTreeSet::new();
-    fn walk(node: Node<'_>, src: &[u8], out: &mut BTreeSet<String>) {
+fn record_rust_binding_scope(
+    name: &str,
+    expr: Node<'_>,
+    src: &[u8],
+    scopes: &mut TestIoScopes,
+) -> bool {
+    let mut changed = false;
+    let mut lits = Vec::new();
+    collect_string_literals(expr, src, &mut lits);
+    let has_fixture = lits.iter().any(|s| is_read_fixture_or_resource_path(s))
+        || subtree_references_ident(expr, src, &scopes.fixture_anchors);
+    let has_scratch = lits.iter().any(|s| is_scratch_path(s));
+
+    if has_fixture && !has_scratch {
+        changed |= scopes.fixture_anchors.insert(name.to_owned());
+    }
+
+    let has_repo = subtree_has_rust_repo_anchor(expr, src)
+        || subtree_references_ident(expr, src, &scopes.repo_anchors);
+    if has_repo && !has_fixture && !has_scratch {
+        changed |= scopes.repo_anchors.insert(name.to_owned());
+    }
+
+    let has_gen_source = lits.iter().any(|s| is_generated_source_or_manifest_path(s))
+        || subtree_references_ident(expr, src, &scopes.generated_source_vars);
+    if has_gen_source && !has_fixture {
+        changed |= scopes.generated_source_vars.insert(name.to_owned());
+    }
+
+    changed
+}
+
+fn collect_test_io_scopes(root: Node<'_>, src: &[u8]) -> TestIoScopes {
+    let mut scopes = TestIoScopes::default();
+    fn walk(node: Node<'_>, src: &[u8], scopes: &mut TestIoScopes) -> bool {
+        let mut changed = false;
         match node.kind() {
             "function_item" => {
                 if let (Some(name), Some(body)) = (
                     node.child_by_field_name("name"),
                     node.child_by_field_name("body"),
-                ) && subtree_has_rust_repo_anchor(body, src)
-                {
-                    let mut lits = Vec::new();
-                    collect_string_literals(body, src, &mut lits);
-                    if !lits.iter().any(|s| is_allowed_test_read_path(s)) {
-                        out.insert(node_text(name, src).to_owned());
-                    }
+                ) {
+                    changed |= record_rust_binding_scope(node_text(name, src), body, src, scopes);
                 }
             }
             "let_declaration" => {
@@ -159,37 +197,33 @@ fn collect_repo_anchors(root: Node<'_>, src: &[u8]) -> BTreeSet<String> {
                     node.child_by_field_name("pattern"),
                     node.child_by_field_name("value"),
                 ) && pat.kind() == "identifier"
-                    && subtree_has_rust_repo_anchor(val, src)
                 {
-                    let mut lits = Vec::new();
-                    collect_string_literals(val, src, &mut lits);
-                    if !lits.iter().any(|s| is_allowed_test_read_path(s)) {
-                        out.insert(node_text(pat, src).to_owned());
-                    }
+                    changed |= record_rust_binding_scope(node_text(pat, src), val, src, scopes);
                 }
             }
             "const_item" | "static_item" => {
                 if let (Some(name), Some(val)) = (
                     node.child_by_field_name("name"),
                     node.child_by_field_name("value"),
-                ) && subtree_has_rust_repo_anchor(val, src)
-                {
-                    let mut lits = Vec::new();
-                    collect_string_literals(val, src, &mut lits);
-                    if !lits.iter().any(|s| is_allowed_test_read_path(s)) {
-                        out.insert(node_text(name, src).to_owned());
-                    }
+                ) {
+                    changed |= record_rust_binding_scope(node_text(name, src), val, src, scopes);
                 }
             }
             _ => {}
         }
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            walk(child, src, out);
+            changed |= walk(child, src, scopes);
+        }
+        changed
+    }
+
+    for _ in 0..4 {
+        if !walk(root, src, &mut scopes) {
+            break;
         }
     }
-    walk(root, src, &mut anchors);
-    anchors
+    scopes
 }
 
 fn direct_path_literal(node: Node<'_>, src: &[u8]) -> Option<String> {
@@ -216,11 +250,82 @@ fn direct_path_literal(node: Node<'_>, src: &[u8]) -> Option<String> {
     }
 }
 
-fn check_rust_test_read_call(
+struct TestIoCtx<'a> {
+    src: &'a [u8],
+    rel_path: &'a str,
+    scopes: &'a TestIoScopes,
+}
+
+fn check_rust_write_target(
+    line: usize,
+    target: Node<'_>,
+    callee: &str,
+    is_content_write: bool,
+    ctx: &TestIoCtx<'_>,
+    out: &mut FileAnalysis,
+) {
+    let mut lits = Vec::new();
+    collect_string_literals(target, ctx.src, &mut lits);
+
+    if is_content_write {
+        if let Some(gen_lit) = lits.iter().find(|s| is_generated_source_or_manifest_path(s)) {
+            out.facts.push(SourceFact {
+                kind: FactKind::UnscopedTestIo,
+                path: ctx.rel_path.to_owned(),
+                line,
+                detail: format!("{callee}(\"{gen_lit}\") generates source/manifest"),
+            });
+            return;
+        }
+        if subtree_references_ident(target, ctx.src, &ctx.scopes.generated_source_vars) {
+            out.facts.push(SourceFact {
+                kind: FactKind::UnscopedTestIo,
+                path: ctx.rel_path.to_owned(),
+                line,
+                detail: format!("{callee} generates source/manifest"),
+            });
+            return;
+        }
+    }
+
+    if lits.iter().any(|s| is_read_fixture_or_resource_path(s))
+        || subtree_references_ident(target, ctx.src, &ctx.scopes.fixture_anchors)
+    {
+        out.facts.push(SourceFact {
+            kind: FactKind::UnscopedTestIo,
+            path: ctx.rel_path.to_owned(),
+            line,
+            detail: format!("{callee} mutates fixtures/resources"),
+        });
+        return;
+    }
+
+    if lits.iter().any(|s| is_scratch_path(s)) {
+        return;
+    }
+
+    let anchored = subtree_has_rust_repo_anchor(target, ctx.src)
+        || subtree_references_ident(target, ctx.src, &ctx.scopes.repo_anchors);
+    let direct_lit = direct_path_literal(target, ctx.src);
+
+    if anchored || direct_lit.is_some() {
+        let detail = direct_lit
+            .map(|p| format!("{callee}(\"{p}\")"))
+            .unwrap_or_else(|| callee.to_owned());
+        out.facts.push(SourceFact {
+            kind: FactKind::UnscopedTestIo,
+            path: ctx.rel_path.to_owned(),
+            line,
+            detail,
+        });
+    }
+}
+
+fn check_rust_test_io_call(
     node: Node<'_>,
     src: &[u8],
     rel_path: &str,
-    repo_anchors: &BTreeSet<String>,
+    scopes: &TestIoScopes,
     out: &mut FileAnalysis,
 ) {
     let Some(func) = node.child_by_field_name("function") else {
@@ -228,7 +333,16 @@ fn check_rust_test_read_call(
     };
     let callee = compact_ws(node_text(func, src));
 
-    let is_repo_read = match func.kind() {
+    let open_options_write = func.kind() == "field_expression"
+        && callee.ends_with(".open")
+        && callee.contains("OpenOptions")
+        && (callee.contains(".write(")
+            || callee.contains(".create(")
+            || callee.contains(".create_new(")
+            || callee.contains(".append(")
+            || callee.contains(".truncate("));
+
+    let is_read = match func.kind() {
         "scoped_identifier" => {
             callee.ends_with("fs::read_to_string")
                 || callee.ends_with("fs::read")
@@ -236,40 +350,100 @@ fn check_rust_test_read_call(
                 || callee.ends_with("File::open")
         }
         "identifier" => matches!(callee.as_str(), "read_to_string" | "read_dir"),
-        "field_expression" => callee.ends_with(".open") && callee.contains("OpenOptions"),
+        "field_expression" => {
+            callee.ends_with(".open") && callee.contains("OpenOptions") && !open_options_write
+        }
         _ => false,
     };
 
-    if !is_repo_read {
+    let is_content_write = open_options_write
+        || (func.kind() == "scoped_identifier"
+            && (callee.ends_with("fs::write")
+                || callee.ends_with("File::create")
+                || callee.ends_with("File::create_new")));
+
+    let is_dir_mutation = match func.kind() {
+        "scoped_identifier" => {
+            callee.ends_with("fs::create_dir")
+                || callee.ends_with("fs::create_dir_all")
+                || callee.ends_with("fs::remove_file")
+                || callee.ends_with("fs::remove_dir")
+                || callee.ends_with("fs::remove_dir_all")
+                || callee.ends_with("fs::set_permissions")
+        }
+        "identifier" => matches!(
+            callee.as_str(),
+            "create_dir" | "create_dir_all" | "remove_file" | "remove_dir" | "remove_dir_all"
+        ),
+        _ => false,
+    };
+
+    let is_copy_to_dest = func.kind() == "scoped_identifier"
+        && (callee.ends_with("fs::copy")
+            || callee.ends_with("fs::hard_link")
+            || callee.ends_with("::symlink")
+            || callee.ends_with("::symlink_file")
+            || callee.ends_with("::symlink_dir"));
+
+    let is_rename = func.kind() == "scoped_identifier" && callee.ends_with("fs::rename");
+
+    if !is_read && !is_content_write && !is_dir_mutation && !is_copy_to_dest && !is_rename {
         return;
     }
+
     let Some(args) = node.child_by_field_name("arguments") else {
         return;
     };
-    let Some(first_arg) = args.named_child(0) else {
-        return;
-    };
 
-    let mut lits = Vec::new();
-    collect_string_literals(first_arg, src, &mut lits);
-    if lits.iter().any(|s| is_allowed_test_read_path(s)) {
+    if is_read {
+        let Some(first_arg) = args.named_child(0) else {
+            return;
+        };
+        let mut lits = Vec::new();
+        collect_string_literals(first_arg, src, &mut lits);
+        if lits.iter().any(|s| is_allowed_test_read_path(s)) {
+            return;
+        }
+        let anchored = subtree_has_rust_repo_anchor(first_arg, src)
+            || subtree_references_ident(first_arg, src, &scopes.repo_anchors);
+        let direct_lit = direct_path_literal(first_arg, src);
+
+        if anchored || direct_lit.is_some() {
+            let detail = direct_lit
+                .map(|p| format!("{callee}(\"{p}\")"))
+                .unwrap_or(callee);
+            out.facts.push(SourceFact {
+                kind: FactKind::UnscopedTestIo,
+                path: rel_path.to_owned(),
+                line: line_of(node),
+                detail,
+            });
+        }
         return;
     }
 
-    let anchored = subtree_has_rust_repo_anchor(first_arg, src)
-        || subtree_references_ident(first_arg, src, repo_anchors);
-    let direct_lit = direct_path_literal(first_arg, src);
+    let line = line_of(node);
+    let ctx = TestIoCtx {
+        src,
+        rel_path,
+        scopes,
+    };
 
-    if anchored || direct_lit.is_some() {
-        let detail = direct_lit
-            .map(|p| format!("{callee}(\"{p}\")"))
-            .unwrap_or(callee);
-        out.facts.push(SourceFact {
-            kind: FactKind::TestReadsRepo,
-            path: rel_path.to_owned(),
-            line: line_of(node),
-            detail,
-        });
+    if is_content_write || is_dir_mutation {
+        if let Some(first_arg) = args.named_child(0) {
+            check_rust_write_target(line, first_arg, &callee, is_content_write, &ctx, out);
+        }
+    } else if is_copy_to_dest {
+        if let Some(dest_arg) = args.named_child(1) {
+            check_rust_write_target(line, dest_arg, &callee, false, &ctx, out);
+        }
+    } else if is_rename {
+        if let Some(src_arg) = args.named_child(0) {
+            check_rust_write_target(line, src_arg, &callee, false, &ctx, out);
+        }
+        if let Some(dest_arg) = args.named_child(1) {
+            check_rust_write_target(line, dest_arg, &callee, false, &ctx, out);
+        }
     }
 }
 
@@ -350,7 +524,7 @@ fn visit(
     src: &[u8],
     rel_path: &str,
     is_test: bool,
-    repo_anchors: &BTreeSet<String>,
+    scopes: &TestIoScopes,
     out: &mut FileAnalysis,
 ) {
     match node.kind() {
@@ -479,7 +653,7 @@ fn visit(
         }
         "call_expression" => {
             if is_test {
-                check_rust_test_read_call(node, src, rel_path, repo_anchors, out);
+                check_rust_test_io_call(node, src, rel_path, scopes, out);
             }
         }
         "macro_invocation" => {
@@ -502,7 +676,7 @@ fn visit(
                     if !allowed {
                         let target = lits.first().cloned().unwrap_or_default();
                         out.facts.push(SourceFact {
-                            kind: FactKind::TestReadsRepo,
+                            kind: FactKind::UnscopedTestIo,
                             path: rel_path.to_owned(),
                             line: line_of(node),
                             detail: format!("{raw}!(\"{target}\")"),
@@ -549,6 +723,6 @@ fn visit(
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        visit(child, src, rel_path, is_test, repo_anchors, out);
+        visit(child, src, rel_path, is_test, scopes, out);
     }
 }

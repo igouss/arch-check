@@ -5,14 +5,14 @@ use alloc::vec::Vec;
 use crate::ir::{FactKind, Language, RepoSnapshot, Role, SourceFact, Unit};
 use crate::rules::{Finding, Lint, LintLevel};
 
-fn push_test_reads_repo_finding(fact: &SourceFact, findings: &mut Vec<Finding>) {
+fn push_unscoped_test_io_finding(fact: &SourceFact, findings: &mut Vec<Finding>) {
     findings.push(Finding {
-        lint: Lint::TestReadsRepoFiles,
+        lint: Lint::UnscopedTestIo,
         level: LintLevel::Deny,
         path: fact.path.clone(),
         line: Some(fact.line),
         message: format!(
-            "Tests must not read committed repo files outside `fixtures/` and temp dirs (`{}`); test observable behavior through the public API.",
+            "Tests may only read `fixtures/`, `resources/`, or isolated scratch dirs, only write non-source data inside isolated scratch dirs, and must not generate source/manifest files (`{}`); use fixed fixtures and public APIs.",
             fact.detail
         ),
     });
@@ -29,8 +29,8 @@ pub fn check_sources(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
     }
 
     for fact in &repo.test_facts {
-        if fact.kind == FactKind::TestReadsRepo {
-            push_test_reads_repo_finding(fact, findings);
+        if fact.kind == FactKind::UnscopedTestIo {
+            push_unscoped_test_io_finding(fact, findings);
         }
     }
 }
@@ -195,7 +195,7 @@ fn check_unit_facts(unit: &Unit, role: Role, findings: &mut Vec<Finding>) {
                     ),
                 });
             }
-            FactKind::TestReadsRepo => push_test_reads_repo_finding(fact, findings),
+            FactKind::UnscopedTestIo => push_unscoped_test_io_finding(fact, findings),
         }
     }
 }

@@ -188,13 +188,13 @@ fn clippy_style_cli_flags_toml_config_and_explain_work_end_to_end() {
 }
 
 #[test]
-fn test_reads_repo_files_is_blocked_while_fixtures_and_temp_dirs_pass() {
-    let fixture = case_fixture("test_reads_repo_scope");
+fn unscoped_test_io_blocks_repo_reads_writes_and_generated_sources_while_allowing_fixtures_resources_and_scratch() {
+    let fixture = case_fixture("unscoped_test_io_scope");
     let output = Command::new(bin())
         .arg("check")
         .arg(&fixture)
         .output()
-        .expect("run test_reads_repo_files check");
+        .expect("run unscoped_test_io check");
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     assert!(!output.status.success());
@@ -202,12 +202,22 @@ fn test_reads_repo_files_is_blocked_while_fixtures_and_temp_dirs_pass() {
         !stderr.contains("crates/clean") && !stderr.contains("packages/clean-ts"),
         "false positive on clean units/tests: {stderr}"
     );
-    assert!(
-        stderr.contains("error[arch::test_reads_repo_files] crates/bad/tests/bad.rs:2"),
-        "missing include_str test_reads_repo_files: {stderr}"
-    );
-    assert!(
-        stderr.contains("error[arch::test_reads_repo_files] crates/bad/tests/bad.rs:7"),
-        "missing anchored read test_reads_repo_files: {stderr}"
-    );
+    for expected in [
+        "error[arch::unscoped_test_io] crates/bad/tests/bad.rs:2",
+        "error[arch::unscoped_test_io] crates/bad/tests/bad.rs:8",
+        "error[arch::unscoped_test_io] crates/bad/tests/bad.rs:9",
+        "error[arch::unscoped_test_io] crates/bad/tests/bad.rs:11",
+        "error[arch::unscoped_test_io] crates/bad/tests/bad.rs:13",
+        "error[arch::unscoped_test_io] crates/bad/tests/bad.rs:15",
+        "error[arch::unscoped_test_io] packages/bad-ts/tests/bad.test.ts:5",
+        "error[arch::unscoped_test_io] packages/bad-ts/tests/bad.test.ts:6",
+        "error[arch::unscoped_test_io] packages/bad-ts/tests/bad.test.ts:7",
+        "error[arch::unscoped_test_io] packages/bad-ts/tests/bad.test.ts:8",
+        "error[arch::unscoped_test_io] packages/bad-ts/tests/bad.test.ts:10",
+    ] {
+        assert!(
+            stderr.contains(expected),
+            "missing expected diagnostic `{expected}`:\n{stderr}"
+        );
+    }
 }

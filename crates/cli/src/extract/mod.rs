@@ -24,13 +24,37 @@ pub(crate) fn compact_ws(raw: &str) -> String {
     raw.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-pub fn is_allowed_test_read_path(raw: &str) -> bool {
+pub fn is_read_fixture_or_resource_path(raw: &str) -> bool {
     let norm = raw.trim().replace('\\', "/");
-    if norm.starts_with("/tmp/") || norm.starts_with("/var/tmp/") {
-        return true;
-    }
     norm.split('/')
-        .any(|seg| seg == "fixtures" || seg == "target")
+        .any(|seg| seg == "fixtures" || seg == "resources")
+}
+
+pub fn is_scratch_path(raw: &str) -> bool {
+    let norm = raw.trim().replace('\\', "/");
+    norm.starts_with("/tmp/")
+        || norm.starts_with("/var/tmp/")
+        || norm.split('/').any(|seg| seg == "target")
+}
+
+pub fn is_allowed_test_read_path(raw: &str) -> bool {
+    is_read_fixture_or_resource_path(raw) || is_scratch_path(raw)
+}
+
+pub fn is_generated_source_or_manifest_path(raw: &str) -> bool {
+    let norm = raw.trim().replace('\\', "/");
+    if norm.is_empty() || norm.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let basename = norm.rsplit('/').next().unwrap_or("");
+    let lower = basename.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "cargo.toml" | "package.json" | "tsconfig.json" | "arch.toml" | "domain-deps.txt"
+    ) || matches!(
+        lower.rsplit_once('.').map(|(_, ext)| ext),
+        Some("rs" | "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")
+    )
 }
 
 pub fn is_source_dir_literal(raw: &str) -> bool {

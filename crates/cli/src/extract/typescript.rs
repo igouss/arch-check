@@ -4,11 +4,19 @@ use arch_check_core::ir::{FactKind, SourceFact};
 use tree_sitter::{Node, Parser};
 
 use super::{
-    FileAnalysis, compact_ws, is_allowed_test_read_path, is_source_dir_literal, line_of, node_text,
+    FileAnalysis, compact_ws, is_allowed_test_read_path, is_generated_source_or_manifest_path,
+    is_read_fixture_or_resource_path, is_scratch_path, is_source_dir_literal, line_of, node_text,
 };
 
 const HOST_GLOBAL_OBJECTS: &[&str] = &["process", "window", "document"];
 const HOST_GLOBAL_CALLS: &[&str] = &["fetch", "setTimeout", "setInterval"];
+
+#[derive(Default)]
+struct TestIoScopes {
+    repo_anchors: BTreeSet<String>,
+    fixture_anchors: BTreeSet<String>,
+    generated_source_vars: BTreeSet<String>,
+}
 
 pub fn analyze(rel_path: &str, content: &str, is_test: bool) -> FileAnalysis {
     let mut analysis = FileAnalysis::default();
@@ -28,13 +36,13 @@ pub fn analyze(rel_path: &str, content: &str, is_test: bool) -> FileAnalysis {
     let root = tree.root_node();
     let src = content.as_bytes();
 
-    let repo_anchors = if is_test {
-        collect_repo_anchors(root, src)
+    let scopes = if is_test {
+        collect_test_io_scopes(root, src)
     } else {
-        BTreeSet::new()
+        TestIoScopes::default()
     };
 
-    visit(root, src, rel_path, is_test, &repo_anchors, &mut analysis);
+    visit(root, src, rel_path, is_test, &scopes, &mut analysis);
     analysis
 }
 
@@ -105,46 +113,75 @@ fn subtree_references_ident(node: Node<'_>, src: &[u8], targets: &BTreeSet<Strin
     false
 }
 
-fn collect_repo_anchors(root: Node<'_>, src: &[u8]) -> BTreeSet<String> {
-    let mut anchors = BTreeSet::new();
-    fn walk(node: Node<'_>, src: &[u8], out: &mut BTreeSet<String>) {
+fn record_ts_binding_scope(
+    name: &str,
+    expr: Node<'_>,
+    src: &[u8],
+    scopes: &mut TestIoScopes,
+) -> bool {
+    let mut changed = false;
+    let mut lits = Vec::new();
+    collect_string_literals(expr, src, &mut lits);
+    let has_fixture = lits.iter().any(|s| is_read_fixture_or_resource_path(s))
+        || subtree_references_ident(expr, src, &scopes.fixture_anchors);
+    let has_scratch = lits.iter().any(|s| is_scratch_path(s));
+
+    if has_fixture && !has_scratch {
+        changed |= scopes.fixture_anchors.insert(name.to_owned());
+    }
+
+    let has_repo = subtree_has_ts_repo_anchor(expr, src)
+        || subtree_references_ident(expr, src, &scopes.repo_anchors);
+    if has_repo && !has_fixture && !has_scratch {
+        changed |= scopes.repo_anchors.insert(name.to_owned());
+    }
+
+    let has_gen_source = lits.iter().any(|s| is_generated_source_or_manifest_path(s))
+        || subtree_references_ident(expr, src, &scopes.generated_source_vars);
+    if has_gen_source && !has_fixture {
+        changed |= scopes.generated_source_vars.insert(name.to_owned());
+    }
+
+    changed
+}
+
+fn collect_test_io_scopes(root: Node<'_>, src: &[u8]) -> TestIoScopes {
+    let mut scopes = TestIoScopes::default();
+    fn walk(node: Node<'_>, src: &[u8], scopes: &mut TestIoScopes) -> bool {
+        let mut changed = false;
         match node.kind() {
             "variable_declarator" => {
                 if let (Some(name), Some(val)) = (
                     node.child_by_field_name("name"),
                     node.child_by_field_name("value"),
                 ) && name.kind() == "identifier"
-                    && subtree_has_ts_repo_anchor(val, src)
                 {
-                    let mut lits = Vec::new();
-                    collect_string_literals(val, src, &mut lits);
-                    if !lits.iter().any(|s| is_allowed_test_read_path(s)) {
-                        out.insert(node_text(name, src).to_owned());
-                    }
+                    changed |= record_ts_binding_scope(node_text(name, src), val, src, scopes);
                 }
             }
             "function_declaration" => {
                 if let (Some(name), Some(body)) = (
                     node.child_by_field_name("name"),
                     node.child_by_field_name("body"),
-                ) && subtree_has_ts_repo_anchor(body, src)
-                {
-                    let mut lits = Vec::new();
-                    collect_string_literals(body, src, &mut lits);
-                    if !lits.iter().any(|s| is_allowed_test_read_path(s)) {
-                        out.insert(node_text(name, src).to_owned());
-                    }
+                ) {
+                    changed |= record_ts_binding_scope(node_text(name, src), body, src, scopes);
                 }
             }
             _ => {}
         }
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            walk(child, src, out);
+            changed |= walk(child, src, scopes);
+        }
+        changed
+    }
+
+    for _ in 0..4 {
+        if !walk(root, src, &mut scopes) {
+            break;
         }
     }
-    walk(root, src, &mut anchors);
-    anchors
+    scopes
 }
 
 fn direct_ts_path_literal(node: Node<'_>, src: &[u8]) -> Option<String> {
@@ -167,11 +204,87 @@ fn direct_ts_path_literal(node: Node<'_>, src: &[u8]) -> Option<String> {
     }
 }
 
-fn check_ts_test_read_call(
+fn is_ts_fs_receiver(obj: &str) -> bool {
+    matches!(obj, "fs" | "fsp" | "promises" | "fsPromises" | "nodeFs")
+        || obj.ends_with(".promises")
+}
+
+struct TestIoCtx<'a> {
+    src: &'a [u8],
+    rel_path: &'a str,
+    scopes: &'a TestIoScopes,
+}
+
+fn check_ts_write_target(
+    line: usize,
+    target: Node<'_>,
+    callee: &str,
+    is_content_write: bool,
+    ctx: &TestIoCtx<'_>,
+    out: &mut FileAnalysis,
+) {
+    let mut lits = Vec::new();
+    collect_string_literals(target, ctx.src, &mut lits);
+
+    if is_content_write {
+        if let Some(gen_lit) = lits.iter().find(|s| is_generated_source_or_manifest_path(s)) {
+            out.facts.push(SourceFact {
+                kind: FactKind::UnscopedTestIo,
+                path: ctx.rel_path.to_owned(),
+                line,
+                detail: format!("{callee}(\"{gen_lit}\") generates source/manifest"),
+            });
+            return;
+        }
+        if subtree_references_ident(target, ctx.src, &ctx.scopes.generated_source_vars) {
+            out.facts.push(SourceFact {
+                kind: FactKind::UnscopedTestIo,
+                path: ctx.rel_path.to_owned(),
+                line,
+                detail: format!("{callee} generates source/manifest"),
+            });
+            return;
+        }
+    }
+
+    if lits.iter().any(|s| is_read_fixture_or_resource_path(s))
+        || subtree_references_ident(target, ctx.src, &ctx.scopes.fixture_anchors)
+    {
+        out.facts.push(SourceFact {
+            kind: FactKind::UnscopedTestIo,
+            path: ctx.rel_path.to_owned(),
+            line,
+            detail: format!("{callee} mutates fixtures/resources"),
+        });
+        return;
+    }
+
+    if lits.iter().any(|s| is_scratch_path(s)) {
+        return;
+    }
+
+    let anchored = subtree_has_ts_repo_anchor(target, ctx.src)
+        || subtree_references_ident(target, ctx.src, &ctx.scopes.repo_anchors);
+    let direct_lit = direct_ts_path_literal(target, ctx.src);
+
+    if anchored || direct_lit.is_some() {
+        let detail = direct_lit
+            .map(|p| format!("{callee}(\"{p}\")"))
+            .unwrap_or_else(|| callee.to_owned());
+        out.facts.push(SourceFact {
+            kind: FactKind::UnscopedTestIo,
+            path: ctx.rel_path.to_owned(),
+            line,
+            detail,
+        });
+    }
+}
+
+fn check_ts_test_io_call(
     node: Node<'_>,
     src: &[u8],
     rel_path: &str,
-    repo_anchors: &BTreeSet<String>,
+    scopes: &TestIoScopes,
     out: &mut FileAnalysis,
 ) {
     let Some(func) = node.child_by_field_name("function") else {
@@ -179,27 +292,38 @@ fn check_ts_test_read_call(
     };
     let callee = compact_ws(node_text(func, src));
 
+    let (prop, obj) = if func.kind() == "member_expression" {
+        let p = func
+            .child_by_field_name("property")
+            .map(|n| node_text(n, src))
+            .unwrap_or("");
+        let o = func
+            .child_by_field_name("object")
+            .map(|n| compact_ws(node_text(n, src)))
+            .unwrap_or_default();
+        (p, o)
+    } else {
+        ("", String::new())
+    };
+    let fs_obj = is_ts_fs_receiver(&obj);
+
     let is_content_read = match func.kind() {
         "identifier" => matches!(
             callee.as_str(),
             "readFile" | "readFileSync" | "createReadStream" | "openSync"
         ),
         "member_expression" => {
-            let prop = func
-                .child_by_field_name("property")
-                .map(|p| node_text(p, src))
-                .unwrap_or("");
-            let obj = func
-                .child_by_field_name("object")
-                .map(|o| node_text(o, src))
-                .unwrap_or("");
-            matches!(
-                prop,
-                "readFile" | "readFileSync" | "createReadStream" | "readTextFile"
-            ) || (matches!(obj, "fs" | "promises" | "fsPromises")
-                && matches!(prop, "open" | "openSync"))
+            (fs_obj
+                && matches!(
+                    prop,
+                    "readFile" | "readFileSync" | "createReadStream" | "open" | "openSync"
+                ))
                 || (obj == "Bun" && prop == "file")
-                || (obj == "Deno" && prop == "readFile")
+                || (obj == "Deno"
+                    && matches!(
+                        prop,
+                        "readFile" | "readFileSync" | "readTextFile" | "readTextFileSync"
+                    ))
         }
         _ => false,
     };
@@ -207,53 +331,167 @@ fn check_ts_test_read_call(
     let is_dir_read = match func.kind() {
         "identifier" => matches!(callee.as_str(), "readdir" | "readdirSync"),
         "member_expression" => {
-            let prop = func
-                .child_by_field_name("property")
-                .map(|p| node_text(p, src))
-                .unwrap_or("");
-            matches!(prop, "readdir" | "readdirSync" | "readDir")
+            (fs_obj && matches!(prop, "readdir" | "readdirSync"))
+                || (obj == "Deno" && matches!(prop, "readDir" | "readDirSync"))
         }
         _ => false,
     };
 
-    if !is_content_read && !is_dir_read {
+    let is_content_write = match func.kind() {
+        "identifier" => matches!(
+            callee.as_str(),
+            "writeFile" | "writeFileSync" | "appendFile" | "appendFileSync" | "createWriteStream"
+        ),
+        "member_expression" => {
+            (fs_obj
+                && matches!(
+                    prop,
+                    "writeFile"
+                        | "writeFileSync"
+                        | "appendFile"
+                        | "appendFileSync"
+                        | "createWriteStream"
+                ))
+                || (obj == "Bun" && prop == "write")
+                || (obj == "Deno"
+                    && matches!(
+                        prop,
+                        "writeFile" | "writeFileSync" | "writeTextFile" | "writeTextFileSync"
+                    ))
+        }
+        _ => false,
+    };
+
+    let is_dir_mutation = match func.kind() {
+        "identifier" => matches!(
+            callee.as_str(),
+            "mkdir"
+                | "mkdirSync"
+                | "rm"
+                | "rmSync"
+                | "unlink"
+                | "unlinkSync"
+                | "truncate"
+                | "truncateSync"
+                | "chmod"
+                | "chmodSync"
+        ),
+        "member_expression" => {
+            (fs_obj
+                && matches!(
+                    prop,
+                    "mkdir"
+                        | "mkdirSync"
+                        | "rm"
+                        | "rmSync"
+                        | "unlink"
+                        | "unlinkSync"
+                        | "truncate"
+                        | "truncateSync"
+                        | "chmod"
+                        | "chmodSync"
+                ))
+                || (obj == "Deno"
+                    && matches!(prop, "mkdir" | "mkdirSync" | "remove" | "removeSync"))
+        }
+        _ => false,
+    };
+
+    let is_copy_to_dest = match func.kind() {
+        "identifier" => matches!(
+            callee.as_str(),
+            "cp" | "cpSync" | "copyFile" | "copyFileSync" | "symlink" | "symlinkSync"
+        ),
+        "member_expression" => {
+            fs_obj
+                && matches!(
+                    prop,
+                    "cp" | "cpSync" | "copyFile" | "copyFileSync" | "symlink" | "symlinkSync"
+                )
+        }
+        _ => false,
+    };
+
+    let is_rename = match func.kind() {
+        "identifier" => matches!(callee.as_str(), "rename" | "renameSync"),
+        "member_expression" => {
+            (fs_obj || obj == "Deno") && matches!(prop, "rename" | "renameSync")
+        }
+        _ => false,
+    };
+
+    if !is_content_read
+        && !is_dir_read
+        && !is_content_write
+        && !is_dir_mutation
+        && !is_copy_to_dest
+        && !is_rename
+    {
         return;
     }
 
     let Some(args) = node.child_by_field_name("arguments") else {
         return;
     };
-    let Some(first_arg) = args.named_child(0) else {
-        return;
-    };
 
-    let mut lits = Vec::new();
-    collect_string_literals(first_arg, src, &mut lits);
-    if lits.iter().any(|s| is_allowed_test_read_path(s)) {
+    if is_content_read || is_dir_read {
+        let Some(first_arg) = args.named_child(0) else {
+            return;
+        };
+
+        let mut lits = Vec::new();
+        collect_string_literals(first_arg, src, &mut lits);
+        if lits.iter().any(|s| is_allowed_test_read_path(s)) {
+            return;
+        }
+
+        let anchored = subtree_has_ts_repo_anchor(first_arg, src)
+            || subtree_references_ident(first_arg, src, &scopes.repo_anchors);
+        let direct_lit = direct_ts_path_literal(first_arg, src);
+
+        let should_flag = if is_content_read {
+            anchored || direct_lit.is_some()
+        } else {
+            let touches_source = lits.iter().any(|s| is_source_dir_literal(s));
+            (anchored && touches_source) || direct_lit.is_some()
+        };
+
+        if should_flag {
+            let detail = direct_lit
+                .map(|p| format!("{callee}(\"{p}\")"))
+                .unwrap_or(callee);
+            out.facts.push(SourceFact {
+                kind: FactKind::UnscopedTestIo,
+                path: rel_path.to_owned(),
+                line: line_of(node),
+                detail,
+            });
+        }
         return;
     }
 
-    let anchored = subtree_has_ts_repo_anchor(first_arg, src)
-        || subtree_references_ident(first_arg, src, repo_anchors);
-    let direct_lit = direct_ts_path_literal(first_arg, src);
-
-    let should_flag = if is_content_read {
-        anchored || direct_lit.is_some()
-    } else {
-        let touches_source = lits.iter().any(|s| is_source_dir_literal(s));
-        (anchored && touches_source) || direct_lit.is_some()
+    let line = line_of(node);
+    let ctx = TestIoCtx {
+        src,
+        rel_path,
+        scopes,
     };
 
-    if should_flag {
-        let detail = direct_lit
-            .map(|p| format!("{callee}(\"{p}\")"))
-            .unwrap_or(callee);
-        out.facts.push(SourceFact {
-            kind: FactKind::TestReadsRepo,
-            path: rel_path.to_owned(),
-            line: line_of(node),
-            detail,
-        });
+    if is_content_write || is_dir_mutation {
+        if let Some(first_arg) = args.named_child(0) {
+            check_ts_write_target(line, first_arg, &callee, is_content_write, &ctx, out);
+        }
+    } else if is_copy_to_dest {
+        if let Some(dest_arg) = args.named_child(1) {
+            check_ts_write_target(line, dest_arg, &callee, false, &ctx, out);
+        }
+    } else if is_rename {
+        if let Some(src_arg) = args.named_child(0) {
+            check_ts_write_target(line, src_arg, &callee, false, &ctx, out);
+        }
+        if let Some(dest_arg) = args.named_child(1) {
+            check_ts_write_target(line, dest_arg, &callee, false, &ctx, out);
+        }
     }
 }
 
@@ -281,7 +519,7 @@ fn visit(
     src: &[u8],
     rel_path: &str,
     is_test: bool,
-    repo_anchors: &BTreeSet<String>,
+    scopes: &TestIoScopes,
     out: &mut FileAnalysis,
 ) {
     match node.kind() {
@@ -386,7 +624,7 @@ fn visit(
         }
         "call_expression" => {
             if is_test {
-                check_ts_test_read_call(node, src, rel_path, repo_anchors, out);
+                check_ts_test_io_call(node, src, rel_path, scopes, out);
             }
             if let Some(func) = node.child_by_field_name("function") {
                 if func.kind() == "identifier" {
@@ -440,6 +678,6 @@ fn visit(
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        visit(child, src, rel_path, is_test, repo_anchors, out);
+        visit(child, src, rel_path, is_test, scopes, out);
     }
 }
