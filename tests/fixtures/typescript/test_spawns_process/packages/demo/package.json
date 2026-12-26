@@ -1,7 +1,0 @@
-{
-  "name": "demo",
-  "type": "module",
-  "arch": {
-    "role": "domain"
-  }
-}

@@ -63,11 +63,6 @@ impl Role {
     }
 
     #[must_use]
-    pub const fn is_core_no_console(self) -> bool {
-        matches!(self, Self::Domain | Self::Api | Self::Kit | Self::App)
-    }
-
-    #[must_use]
     pub const fn is_testing(self) -> bool {
         matches!(self, Self::Test)
     }
@@ -85,29 +80,6 @@ impl Role {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FactKind {
-    HostImport,
-    HostGlobal,
-    UnsafeEscape,
-    ConsoleOutput,
-    AsyncConstruct,
-    InlineTest,
-    LintSuppression,
-    Deprecation,
-    UnscopedTestIo,
-    TestSpawnsProcess,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SourceFact {
-    pub kind: FactKind,
-    pub path: String,
-    pub line: usize,
-    pub detail: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unit {
     pub name: String,
@@ -115,17 +87,11 @@ pub struct Unit {
     pub language: Language,
     pub role: Option<Role>,
     pub context: Option<String>,
-    pub ffi_adr: Option<String>,
     pub prod_deps: Vec<String>,
     pub is_tier0_file_unit: bool,
     pub has_workspace_lints: bool,
     pub has_tsconfig: bool,
-    pub require_no_std: bool,
-    pub has_no_std: Option<bool>,
-    pub has_extern_std: bool,
-    pub lib_path: Option<String>,
     pub src_test_files: Vec<String>,
-    pub facts: Vec<SourceFact>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -133,6 +99,4 @@ pub struct RepoSnapshot {
     pub units: Vec<Unit>,
     pub domain_deps_allow: Vec<String>,
     pub lint_config: crate::rules::LintConfig,
-    #[serde(default)]
-    pub test_facts: Vec<SourceFact>,
 }

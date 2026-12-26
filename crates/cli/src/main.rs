@@ -16,7 +16,7 @@ fn print_usage() {
          \x20 -D, --deny <LINT|GROUP|all|warnings>    Treat matching lints (or warnings) as errors\n\
          \x20 -W, --warn <LINT|GROUP|all>             Emit warnings without failing the exit code\n\
          \x20 -A, --allow <LINT|GROUP|all|warnings>   Silence matching lints (or warnings)\n\
-         \x20 Targets accept bare names (`impure_core`) or prefixed (`arch::impure_core`).\n"
+         \x20 Targets accept bare names (`forbidden_workspace_dep`) or prefixed (`arch::forbidden_workspace_dep`).\n"
     );
 }
 
@@ -26,9 +26,7 @@ fn run_list(lang_filter: Option<&str>, group_filter: Option<&str>) -> ExitCode {
         Some(raw) => match LintGroup::parse(raw) {
             Some(g) => Some(g),
             None => {
-                eprintln!(
-                    "unknown group `{raw}` (expected purity|safety|structure|hygiene|dependencies)"
-                );
+                eprintln!("unknown group `{raw}` (expected structure|dependencies)");
                 return ExitCode::FAILURE;
             }
         },

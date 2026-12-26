@@ -20,7 +20,6 @@ extern crate alloc;
 mod graph;
 pub mod ir;
 pub mod rules;
-mod source;
 
 use alloc::vec::Vec;
 
@@ -30,7 +29,6 @@ pub use rules::{Finding, Lint, LintConfig, LintLevel, lint_catalog};
 pub fn check_repo(repo: &ir::RepoSnapshot) -> Vec<Finding> {
     let mut raw = Vec::new();
     graph::check_graph(repo, &mut raw);
-    source::check_sources(repo, &mut raw);
 
     let mut filtered = Vec::with_capacity(raw.len());
     for mut finding in raw {

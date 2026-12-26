@@ -76,19 +76,13 @@ fn all_cross_language_negative_fixtures_fail_with_expected_lints() {
 }
 
 #[test]
-fn clean_fixtures_pass_without_false_positives() {
-    for rel in [
-        "false_positives_clean",
-        "rust_std_pure_doctest",
-        "unscoped_test_io/clean",
-    ] {
-        let fixture = case_fixture(rel);
-        let findings = check_repo(&scan_repo(&fixture));
-        assert!(
-            findings.is_empty(),
-            "unexpected findings in {rel}:\n{findings:#?}"
-        );
-    }
+fn clean_workspace_passes_without_findings() {
+    let fixture = case_fixture("clean_workspace");
+    let findings = check_repo(&scan_repo(&fixture));
+    assert!(
+        findings.is_empty(),
+        "unexpected findings in clean_workspace:\n{findings:#?}"
+    );
 }
 
 #[test]
@@ -112,47 +106,29 @@ fn toml_lint_config_and_level_overrides_work() {
     assert!(
         warn_findings
             .iter()
-            .any(|f| f.lint == Lint::AsyncInDomain && f.level == LintLevel::Warn),
+            .any(|f| f.lint == Lint::UnlistedDomainDep && f.level == LintLevel::Warn),
         "expected warning finding, got:\n{warn_findings:#?}"
     );
 
-    snapshot.lint_config.apply("warnings", LintLevel::Deny).unwrap();
+    snapshot
+        .lint_config
+        .apply("warnings", LintLevel::Deny)
+        .unwrap();
     let deny_findings = check_repo(&snapshot);
     assert!(
         deny_findings
             .iter()
-            .any(|f| f.lint == Lint::AsyncInDomain && f.level == LintLevel::Deny),
+            .any(|f| f.lint == Lint::UnlistedDomainDep && f.level == LintLevel::Deny),
         "expected warning promoted to error, got:\n{deny_findings:#?}"
     );
 
     snapshot
         .lint_config
-        .apply("arch::purity", LintLevel::Allow)
+        .apply("arch::dependencies", LintLevel::Allow)
         .unwrap();
     assert!(check_repo(&snapshot).is_empty());
 
-    let info = lint_info(Lint::ImpureCore);
-    assert_eq!(info.lint, Lint::ImpureCore);
-    assert_eq!(info.group, LintGroup::Purity);
-}
-
-#[test]
-fn unscoped_test_io_blocks_writes_mutations_and_generated_sources() {
-    for rel in [
-        "unscoped_test_io/rust_mutates_fixture",
-        "unscoped_test_io/rust_writes_cwd",
-        "unscoped_test_io/rust_generates_source",
-        "unscoped_test_io/ts_mutates_resource",
-        "unscoped_test_io/ts_writes_cwd",
-        "unscoped_test_io/ts_generates_source",
-    ] {
-        let fixture = case_fixture(rel);
-        let findings = check_repo(&scan_repo(&fixture));
-        assert!(
-            findings
-                .iter()
-                .any(|f| f.lint == Lint::UnscopedTestIo && f.level == LintLevel::Deny),
-            "expected arch::unscoped_test_io in {rel}, got:\n{findings:#?}"
-        );
-    }
+    let info = lint_info(Lint::ForbiddenWorkspaceDep);
+    assert_eq!(info.lint, Lint::ForbiddenWorkspaceDep);
+    assert_eq!(info.group, LintGroup::Dependencies);
 }

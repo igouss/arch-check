@@ -2,10 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use arch_check_core::ir::{FactKind, Language, RepoSnapshot, Role, SourceFact, Unit};
+use arch_check_core::ir::{Language, RepoSnapshot, Role, Unit};
 use serde::Deserialize;
-
-use crate::extract::{self, FileAnalysis};
 
 const IGNORED_DIRS: &[&str] = &[".git", "target", "node_modules", "dist", "repos"];
 
@@ -72,8 +70,6 @@ struct ArchTomlUnit {
     #[serde(default)]
     context: Option<String>,
     #[serde(default)]
-    ffi_adr: Option<String>,
-    #[serde(default)]
     prod_deps: Vec<String>,
     #[serde(default)]
     files: Vec<String>,
@@ -113,8 +109,6 @@ struct CargoMetadata {
 struct ArchMetaToml {
     role: Option<String>,
     context: Option<String>,
-    ffi_adr: Option<String>,
-    no_std: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -138,8 +132,6 @@ struct PackageJson {
 struct ArchMetaJson {
     role: Option<String>,
     context: Option<String>,
-    #[serde(alias = "ffiAdr")]
-    ffi_adr: Option<String>,
 }
 
 fn load_domain_deps(root: &Path) -> Vec<String> {
@@ -196,27 +188,10 @@ pub fn scan_repo(root: &Path) -> RepoSnapshot {
     };
 
     let mut discovered_dirs: BTreeSet<String> = BTreeSet::new();
-    let mut scanned_unit_files: BTreeSet<String> = BTreeSet::new();
 
-    scan_rust_crates(
-        root,
-        &mut snapshot.units,
-        &mut discovered_dirs,
-        &mut scanned_unit_files,
-    );
-    scan_ts_packages(
-        root,
-        &mut snapshot.units,
-        &mut discovered_dirs,
-        &mut scanned_unit_files,
-    );
-    scan_arch_toml(
-        root,
-        &mut snapshot.units,
-        &discovered_dirs,
-        &mut scanned_unit_files,
-    );
-    scan_test_files(root, &scanned_unit_files, &mut snapshot.test_facts);
+    scan_rust_crates(root, &mut snapshot.units, &mut discovered_dirs);
+    scan_ts_packages(root, &mut snapshot.units, &mut discovered_dirs);
+    scan_arch_toml(root, &mut snapshot.units, &discovered_dirs);
 
     snapshot
 }
@@ -291,11 +266,18 @@ fn collect_rust_manifests(root: &Path) -> Vec<PathBuf> {
     manifests.into_iter().collect()
 }
 
+fn is_rust_test_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|fname| {
+            fname.ends_with("_test.rs") || fname.ends_with("_tests.rs") || fname == "tests.rs"
+        })
+}
+
 fn scan_rust_crates(
     root: &Path,
     units: &mut Vec<Unit>,
     discovered_dirs: &mut BTreeSet<String>,
-    scanned_unit_files: &mut BTreeSet<String>,
 ) {
     let manifests = collect_rust_manifests(root);
     if manifests.is_empty() {
@@ -325,38 +307,11 @@ fn scan_rust_crates(
         discovered_dirs.insert(rel_posix(root, crate_dir));
 
         let src_dir = crate_dir.join("src");
-        let lib_rs = src_dir.join("lib.rs");
-        let mut rs_files = Vec::new();
-        collect_files(
-            &src_dir,
-            &|p| p.extension().and_then(|e| e.to_str()) == Some("rs"),
-            &mut rs_files,
-        );
-
-        let mut facts = Vec::new();
         let mut src_test_files = Vec::new();
-        let mut has_no_std = None;
-        let mut has_extern_std = false;
-        let unit_is_test = role.is_some_and(Role::is_testing);
-
-        for rs in rs_files {
-            let rel = rel_posix(root, &rs);
-            scanned_unit_files.insert(rel.clone());
-            if let Some(fname) = rs.file_name().and_then(|n| n.to_str())
-                && (fname.ends_with("_test.rs") || fname.ends_with("_tests.rs") || fname == "tests.rs")
-            {
-                src_test_files.push(rel.clone());
-            }
-            let Ok(src) = fs::read_to_string(&rs) else {
-                continue;
-            };
-            let is_lib = rs == lib_rs;
-            let analysis = extract::analyze_source(Language::Rust, &rel, &src, unit_is_test);
-            if is_lib {
-                has_no_std = Some(analysis.has_no_std);
-                has_extern_std = analysis.has_extern_std;
-            }
-            facts.extend(analysis.facts);
+        let mut test_paths = Vec::new();
+        collect_files(&src_dir, &is_rust_test_file, &mut test_paths);
+        for p in test_paths {
+            src_test_files.push(rel_posix(root, &p));
         }
 
         units.push(Unit {
@@ -365,19 +320,13 @@ fn scan_rust_crates(
             language: Language::Rust,
             role,
             context: arch.as_ref().and_then(|a| a.context.clone()),
-            ffi_adr: arch.as_ref().and_then(|a| a.ffi_adr.clone()),
             prod_deps: resolve_cargo_dep_names(&parsed.dependencies),
             is_tier0_file_unit: false,
             has_workspace_lints: parsed
                 .lints
                 .is_some_and(|l| l.workspace || l.rust.is_some()),
             has_tsconfig: false,
-            require_no_std: arch.as_ref().and_then(|a| a.no_std).unwrap_or(true),
-            has_no_std,
-            has_extern_std,
-            lib_path: lib_rs.exists().then(|| rel_posix(root, &lib_rs)),
             src_test_files,
-            facts,
         });
     }
 }
@@ -400,7 +349,6 @@ fn scan_ts_packages(
     root: &Path,
     units: &mut Vec<Unit>,
     discovered_dirs: &mut BTreeSet<String>,
-    scanned_unit_files: &mut BTreeSet<String>,
 ) {
     let packages_dir = root.join("packages");
     if !packages_dir.is_dir() {
@@ -445,29 +393,11 @@ fn scan_ts_packages(
         }
 
         let src_dir = pkg_dir.join("src");
-        let mut src_files = Vec::new();
-        collect_files(&src_dir, &is_ts_js_file, &mut src_files);
-
-        let mut facts = Vec::new();
         let mut src_test_files = Vec::new();
-        let unit_is_test = role.is_some_and(Role::is_testing);
-
-        for file in src_files {
-            let rel = rel_posix(root, &file);
-            scanned_unit_files.insert(rel.clone());
-            if is_ts_test_file(&file) {
-                src_test_files.push(rel.clone());
-            }
-            let Ok(src) = fs::read_to_string(&file) else {
-                continue;
-            };
-            let analysis = extract::analyze_source(
-                Language::TypeScript,
-                &rel,
-                &src,
-                unit_is_test || is_ts_test_file(&file),
-            );
-            facts.extend(analysis.facts);
+        let mut test_paths = Vec::new();
+        collect_files(&src_dir, &is_ts_test_file, &mut test_paths);
+        for p in test_paths {
+            src_test_files.push(rel_posix(root, &p));
         }
 
         units.push(Unit {
@@ -476,17 +406,11 @@ fn scan_ts_packages(
             language: Language::TypeScript,
             role,
             context: pkg.arch.as_ref().and_then(|a| a.context.clone()),
-            ffi_adr: pkg.arch.as_ref().and_then(|a| a.ffi_adr.clone()),
             prod_deps,
             is_tier0_file_unit: false,
             has_workspace_lints: false,
             has_tsconfig: pkg_dir.join("tsconfig.json").exists(),
-            require_no_std: false,
-            has_no_std: None,
-            has_extern_std: false,
-            lib_path: None,
             src_test_files,
-            facts,
         });
     }
 }
@@ -510,26 +434,11 @@ fn infer_language_from_path(root: &Path, unit_dir: &Path, files: &[String]) -> O
     None
 }
 
-fn matches_lang_extension(lang: Language, path: &Path) -> bool {
-    match lang {
-        Language::Rust => path.extension().and_then(|e| e.to_str()) == Some("rs"),
-        Language::TypeScript => is_ts_js_file(path),
-    }
-}
-
-fn scan_arch_toml(
-    root: &Path,
-    units: &mut Vec<Unit>,
-    discovered_dirs: &BTreeSet<String>,
-    scanned_unit_files: &mut BTreeSet<String>,
-) {
+fn scan_arch_toml(root: &Path, units: &mut Vec<Unit>, discovered_dirs: &BTreeSet<String>) {
     let arch_toml_path = root.join("foundations/arch.toml");
     let Ok(raw) = fs::read_to_string(&arch_toml_path) else {
         return;
     };
-
-    let mut tier0_file_to_unit: BTreeMap<String, String> = BTreeMap::new();
-    let mut tier0_imports: Vec<(usize, String, Vec<String>)> = Vec::new();
 
     let parsed: ArchTomlFile = toml::from_str(&raw).unwrap_or_default();
     for spec in parsed.unit {
@@ -555,66 +464,16 @@ fn scan_arch_toml(
         };
         let role = spec.role.as_deref().and_then(Role::parse);
 
-        let mut facts = Vec::new();
         let mut src_test_files = Vec::new();
-        let mut has_no_std = None;
-        let mut has_extern_std = false;
-        let unit_idx = units.len();
-        let unit_is_test = role.is_some_and(Role::is_testing);
-
-        if is_tier0_file_unit {
-            for rel_file in &spec.files {
-                let full = unit_dir.join(rel_file);
-                let mut target_files = Vec::new();
-                if full.is_dir() {
-                    collect_files(
-                        &full,
-                        &|p| matches_lang_extension(language, p),
-                        &mut target_files,
-                    );
-                } else if full.is_file() {
-                    target_files.push(full);
-                }
-                for f in target_files {
-                    let rel = rel_posix(root, &f);
-                    scanned_unit_files.insert(rel.clone());
-                    tier0_file_to_unit.insert(rel.clone(), spec.name.clone());
-                    let Ok(src) = fs::read_to_string(&f) else {
-                        continue;
-                    };
-                    let analysis: FileAnalysis =
-                        extract::analyze_source(language, &rel, &src, unit_is_test);
-                    if !analysis.local_imports.is_empty() {
-                        tier0_imports.push((unit_idx, rel.clone(), analysis.local_imports));
-                    }
-                    facts.extend(analysis.facts);
-                }
-            }
-        } else {
+        if !is_tier0_file_unit {
             let src_dir = unit_dir.join("src");
-            let mut src_files = Vec::new();
-            collect_files(
-                &src_dir,
-                &|p| matches_lang_extension(language, p),
-                &mut src_files,
-            );
-            for f in src_files {
-                let rel = rel_posix(root, &f);
-                scanned_unit_files.insert(rel.clone());
-                if let Some(fname) = f.file_name().and_then(|n| n.to_str())
-                    && (fname.ends_with("_test.rs") || is_ts_test_file(&f))
-                {
-                    src_test_files.push(rel.clone());
-                }
-                let Ok(src) = fs::read_to_string(&f) else {
-                    continue;
-                };
-                let analysis = extract::analyze_source(language, &rel, &src, unit_is_test);
-                if language == Language::Rust && f == src_dir.join("lib.rs") {
-                    has_no_std = Some(analysis.has_no_std);
-                    has_extern_std = analysis.has_extern_std;
-                }
-                facts.extend(analysis.facts);
+            let mut test_paths = Vec::new();
+            match language {
+                Language::Rust => collect_files(&src_dir, &is_rust_test_file, &mut test_paths),
+                Language::TypeScript => collect_files(&src_dir, &is_ts_test_file, &mut test_paths),
+            }
+            for p in test_paths {
+                src_test_files.push(rel_posix(root, &p));
             }
         }
 
@@ -624,204 +483,11 @@ fn scan_arch_toml(
             language,
             role,
             context: spec.context,
-            ffi_adr: spec.ffi_adr,
             prod_deps: spec.prod_deps,
             is_tier0_file_unit,
             has_workspace_lints: true,
             has_tsconfig: true,
-            require_no_std: true,
-            has_no_std,
-            has_extern_std,
-            lib_path: None,
             src_test_files,
-            facts,
         });
-    }
-
-    for (unit_idx, from_rel, imports) in tier0_imports {
-        let from_unit_name = units[unit_idx].name.clone();
-        for imp in imports {
-            if let Some(target_unit) = resolve_tier0_import(&from_rel, &imp, &tier0_file_to_unit)
-                && target_unit != from_unit_name
-                && !units[unit_idx].prod_deps.contains(&target_unit)
-            {
-                units[unit_idx].prod_deps.push(target_unit);
-            }
-        }
-    }
-}
-
-fn normalize_joined(base_dir: &str, rel: &str) -> Option<String> {
-    let mut parts: Vec<&str> = Vec::new();
-    if !base_dir.is_empty() && base_dir != "." {
-        for seg in base_dir.split('/') {
-            if !seg.is_empty() && seg != "." {
-                parts.push(seg);
-            }
-        }
-    }
-    for seg in rel.split('/') {
-        if seg.is_empty() || seg == "." {
-            continue;
-        }
-        if seg == ".." {
-            parts.pop()?;
-        } else {
-            parts.push(seg);
-        }
-    }
-    Some(parts.join("/"))
-}
-
-fn resolve_tier0_import(
-    from_rel: &str,
-    imp: &str,
-    file_to_unit: &BTreeMap<String, String>,
-) -> Option<String> {
-    let base_dir = match from_rel.rsplit_once('/') {
-        Some((dir, _)) => dir,
-        None => "",
-    };
-
-    if imp.starts_with("./") || imp.starts_with("../") {
-        let norm = normalize_joined(base_dir, imp)?;
-        if let Some(unit) = file_to_unit.get(&norm) {
-            return Some(unit.clone());
-        }
-        if let Some(stem) = norm
-            .strip_suffix(".js")
-            .or_else(|| norm.strip_suffix(".mjs"))
-            .or_else(|| norm.strip_suffix(".cjs"))
-        {
-            for ext in [".ts", ".tsx", ".mts", ".cts"] {
-                let candidate = format!("{stem}{ext}");
-                if let Some(unit) = file_to_unit.get(&candidate) {
-                    return Some(unit.clone());
-                }
-            }
-        }
-        for suffix in [
-            ".ts",
-            ".tsx",
-            ".mts",
-            ".js",
-            ".mjs",
-            "/index.ts",
-            "/index.tsx",
-            "/index.js",
-            ".rs",
-            "/mod.rs",
-        ] {
-            let candidate = format!("{norm}{suffix}");
-            if let Some(unit) = file_to_unit.get(&candidate) {
-                return Some(unit.clone());
-            }
-        }
-        return None;
-    }
-
-    if let Some(rest) = imp.strip_prefix("crate::") {
-        let module = rest.split("::").next().unwrap_or("");
-        if !module.is_empty() {
-            for candidate in [
-                format!("src/{module}.rs"),
-                format!("src/{module}/mod.rs"),
-                format!("{module}.rs"),
-            ] {
-                if let Some(unit) = file_to_unit.get(&candidate) {
-                    return Some(unit.clone());
-                }
-            }
-        }
-    } else if let Some(rest) = imp.strip_prefix("super::") {
-        let module = rest.split("::").next().unwrap_or("");
-        if !module.is_empty() {
-            for rel in [format!("{module}.rs"), format!("{module}/mod.rs")] {
-                if let Some(norm) = normalize_joined(base_dir, &rel)
-                    && let Some(unit) = file_to_unit.get(&norm)
-                {
-                    return Some(unit.clone());
-                }
-            }
-        }
-    }
-
-    None
-}
-
-fn is_test_source_path(rel: &str) -> bool {
-    if rel
-        .split('/')
-        .any(|seg| seg == "fixtures" || seg == "resources")
-    {
-        return false;
-    }
-    let path = Path::new(rel);
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let is_known_lang = matches!(
-        ext,
-        "rs" | "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
-    );
-    if !is_known_lang {
-        return false;
-    }
-    let in_test_dir = rel.starts_with("tests/")
-        || rel.starts_with("test/")
-        || rel.contains("/tests/")
-        || rel.contains("/test/");
-    if in_test_dir {
-        return true;
-    }
-    let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    fname.contains(".test.")
-        || fname.contains(".spec.")
-        || fname.ends_with("_test.rs")
-        || fname.ends_with("_tests.rs")
-}
-
-fn language_for_file(path: &Path) -> Option<Language> {
-    let ext = path.extension().and_then(|e| e.to_str())?;
-    match ext {
-        "rs" => Some(Language::Rust),
-        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Language::TypeScript),
-        _ => None,
-    }
-}
-
-fn scan_test_files(
-    root: &Path,
-    scanned_unit_files: &BTreeSet<String>,
-    facts_out: &mut Vec<SourceFact>,
-) {
-    let mut files = Vec::new();
-    collect_files(
-        root,
-        &|p| {
-            let rel = rel_posix(root, p);
-            is_test_source_path(&rel)
-        },
-        &mut files,
-    );
-
-    for path in files {
-        let rel = rel_posix(root, &path);
-        if scanned_unit_files.contains(&rel) {
-            continue;
-        }
-        let Some(language) = language_for_file(&path) else {
-            continue;
-        };
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let analysis = extract::analyze_source(language, &rel, &content, true);
-        for fact in analysis.facts {
-            if matches!(
-                fact.kind,
-                FactKind::UnscopedTestIo | FactKind::TestSpawnsProcess
-            ) {
-                facts_out.push(fact);
-            }
-        }
     }
 }

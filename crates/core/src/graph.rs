@@ -19,6 +19,19 @@ pub fn check_graph(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
         let Some(role) = unit.role else {
             continue;
         };
+        if matches!(role, Role::Domain | Role::Kit) {
+            for test_file in &unit.src_test_files {
+                findings.push(Finding {
+                    lint: Lint::InlineCoreTests,
+                    level: LintLevel::Deny,
+                    path: test_file.clone(),
+                    line: None,
+                    message: String::from(
+                        "Move domain/kit tests out of `src/` into the unit's `tests/` directory.",
+                    ),
+                });
+            }
+        }
         check_unit_deps(unit, role, &by_name, &domain_allow, findings);
     }
 

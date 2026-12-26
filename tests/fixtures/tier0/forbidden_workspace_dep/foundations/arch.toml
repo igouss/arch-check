@@ -6,6 +6,7 @@ path = "."
 language = "typescript"
 role = "domain"
 files = ["auth.ts"]
+prod_deps = ["flat-shell"]
 
 [[unit]]
 name = "flat-shell"

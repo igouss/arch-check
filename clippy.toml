@@ -1,0 +1,20 @@
+disallowed-types = [
+    { path = "std::process::Command", reason = "Exercise the public API in-process instead of spawning subprocesses." },
+    { path = "tokio::process::Command", reason = "Exercise the public API in-process instead of spawning subprocesses." },
+]
+
+disallowed-methods = [
+    { path = "std::fs::write", reason = "Use committed fixtures instead of generating files at runtime." },
+    { path = "std::fs::create_dir", reason = "Use committed fixtures instead of generating directories at runtime." },
+    { path = "std::fs::create_dir_all", reason = "Use committed fixtures instead of generating directories at runtime." },
+    { path = "std::fs::remove_file", reason = "Avoid mutating the filesystem in arch-check and its tests." },
+    { path = "std::fs::remove_dir", reason = "Avoid mutating the filesystem in arch-check and its tests." },
+    { path = "std::fs::remove_dir_all", reason = "Avoid mutating the filesystem in arch-check and its tests." },
+    { path = "std::fs::File::create", reason = "Use committed fixtures instead of generating files at runtime." },
+    { path = "std::env::temp_dir", reason = "Use committed fixtures instead of temp directories." },
+]
+
+disallowed-macros = [
+    { path = "std::include_str", reason = "Read fixtures through explicit paths rather than embedding repo files." },
+    { path = "std::include_bytes", reason = "Read fixtures through explicit paths rather than embedding repo files." },
+]

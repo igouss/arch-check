@@ -1,4 +1,3 @@
-mod extract;
 mod scan;
 
 use std::path::Path;
