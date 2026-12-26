@@ -10,6 +10,10 @@ workspace = true
 [package.metadata.arch]
 role = "entry"
 
+[lib]
+name = "arch_check"
+path = "src/lib.rs"
+
 [[bin]]
 name = "arch-check"
 path = "src/main.rs"
