@@ -118,6 +118,8 @@ struct ArchTomlUnit {
     #[serde(default)]
     contexts: Vec<String>,
     #[serde(default)]
+    ffi_adr: Option<String>,
+    #[serde(default)]
     max_pub_items: Option<usize>,
     #[serde(default)]
     prod_deps: Vec<String>,
@@ -164,6 +166,7 @@ struct ArchMetaToml {
     calls: Option<String>,
     #[serde(default)]
     contexts: Vec<String>,
+    ffi_adr: Option<String>,
     max_pub_items: Option<usize>,
 }
 
@@ -193,6 +196,8 @@ struct ArchMetaJson {
     calls: Option<String>,
     #[serde(default)]
     contexts: Vec<String>,
+    #[serde(alias = "ffiAdr")]
+    ffi_adr: Option<String>,
     #[serde(rename = "maxExports")]
     max_exports: Option<usize>,
     max_pub_items: Option<usize>,
@@ -362,6 +367,7 @@ fn scan_rust_crates(
             port: arch.as_ref().and_then(|a| a.port.clone()),
             calls: arch.as_ref().and_then(|a| a.calls.clone()),
             contexts: arch.as_ref().map(|a| a.contexts.clone()).unwrap_or_default(),
+            ffi_adr: arch.as_ref().and_then(|a| a.ffi_adr.clone()),
             max_pub_items: arch.as_ref().and_then(|a| a.max_pub_items),
             prod_deps: parsed.dependencies.keys().cloned().collect(),
             dev_deps: parsed.dev_dependencies.keys().cloned().collect(),
@@ -495,6 +501,7 @@ fn scan_ts_packages(
             port: pkg.arch.as_ref().and_then(|a| a.port.clone()),
             calls: pkg.arch.as_ref().and_then(|a| a.calls.clone()),
             contexts: pkg.arch.as_ref().map(|a| a.contexts.clone()).unwrap_or_default(),
+            ffi_adr: pkg.arch.as_ref().and_then(|a| a.ffi_adr.clone()),
             max_pub_items: pkg
                 .arch
                 .as_ref()
@@ -733,6 +740,7 @@ fn scan_arch_toml_and_blood(
                 port: spec.port,
                 calls: spec.calls,
                 contexts: spec.contexts,
+                ffi_adr: spec.ffi_adr,
                 max_pub_items: spec.max_pub_items,
                 prod_deps,
                 dev_deps,
@@ -780,6 +788,7 @@ fn scan_arch_toml_and_blood(
                 port: None,
                 calls: None,
                 contexts: Vec::new(),
+                ffi_adr: None,
                 max_pub_items: None,
                 prod_deps: parsed_pkg.prod_deps,
                 dev_deps: parsed_pkg.dev_deps,

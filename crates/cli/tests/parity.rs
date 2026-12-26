@@ -150,3 +150,64 @@ command = ["python3", "-c", "import json,sys; d=json.load(sys.stdin); facts=[{'k
         "expected F1.1 finding from external extractor, got: {stderr}"
     );
 }
+
+/// covers: F1.1, F2.12, F1.2
+#[test]
+fn blood_tree_sitter_catches_needs_and_inline_tests_without_string_false_positives() {
+    let tmp = std::env::temp_dir().join("arch-check-blood-cst-test");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("foundations")).unwrap();
+    fs::create_dir_all(tmp.join("packages/clean/src")).unwrap();
+    fs::create_dir_all(tmp.join("packages/bad/src")).unwrap();
+
+    fs::write(
+        tmp.join("workspace.blood"),
+        "Workspace {\n  toolchain: \"0.0.23\"\n  members: [\"packages/clean\", \"packages/bad\"]\n  grants: []\n}\n",
+    )
+    .unwrap();
+    fs::write(tmp.join("blood-lint.json"), "{\"lexicon\": true}\n").unwrap();
+    fs::write(
+        tmp.join("foundations/arch.toml"),
+        "[[unit]]\nname = \"clean\"\npath = \"packages/clean\"\nrole = \"domain\"\nmax_pub_items = 2\n\n[[unit]]\nname = \"bad\"\npath = \"packages/bad\"\nrole = \"domain\"\nffi_adr = \"D99\"\n",
+    )
+    .unwrap();
+
+    fs::write(
+        tmp.join("packages/clean/package.blood"),
+        "Package {\n  name: \"clean\"\n  caps: []\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("packages/clean/src/lib.blood"),
+        "// mentions extern, scope, fork, needs, std.sys.Fs in comment\npub fn label() -> str {\n    \"extern service X; scope { fork {} }; std.sys.Fs.read_text\"\n}\n",
+    )
+    .unwrap();
+
+    fs::write(
+        tmp.join("packages/bad/package.blood"),
+        "Package {\n  name: \"bad\"\n  caps: []\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("packages/bad/src/lib.blood"),
+        "pub fn impure() needs { Clock } { () }\ntest \"inline\" { () }\nextern service C { fn f() }\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .arg("check")
+        .arg(&tmp)
+        .output()
+        .expect("run blood check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let _ = fs::remove_dir_all(&tmp);
+
+    assert!(!output.status.success());
+    assert!(
+        !stderr.contains("packages/clean"),
+        "false positive on clean Blood file: {stderr}"
+    );
+    assert!(stderr.contains("F1.1 packages/bad/src/lib.blood:1"), "missing F1.1: {stderr}");
+    assert!(stderr.contains("F2.12 packages/bad/src/lib.blood:2"), "missing F2.12: {stderr}");
+    assert!(stderr.contains("F1.2 packages/bad/src/lib.blood:3"), "missing F1.2 on dangling ffi_adr: {stderr}");
+}

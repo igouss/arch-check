@@ -1,1 +1,7 @@
-pub async fn bad() {}
+pub fn bad() {
+    scope {
+        fork {
+            ()
+        }
+    }
+}

@@ -204,6 +204,7 @@ pub struct Unit {
     pub port: Option<String>,
     pub calls: Option<String>,
     pub contexts: Vec<String>,
+    pub ffi_adr: Option<String>,
     pub max_pub_items: Option<usize>,
     pub prod_deps: Vec<String>,
     pub dev_deps: Vec<String>,

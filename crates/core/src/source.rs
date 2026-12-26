@@ -15,7 +15,7 @@ pub fn check_sources(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
         };
 
         check_unit_purity_and_surface(unit, role, findings);
-        check_unit_facts(unit, role, &repo.ambient_authorities, findings);
+        check_unit_facts(unit, role, repo, findings);
         check_unit_ambient_config(unit, role, &repo.ambient_authorities, findings);
     }
 }
@@ -91,12 +91,24 @@ fn check_unit_purity_and_surface(unit: &Unit, role: Role, findings: &mut Vec<Fin
     }
 }
 
+fn has_ffi_adr(unit: &Unit, repo: &RepoSnapshot) -> bool {
+    let Some(adr_id) = unit.ffi_adr.as_deref() else {
+        return false;
+    };
+    let prefix = format!("docs/adr/{adr_id}-");
+    repo.docs
+        .iter()
+        .any(|doc| doc.is_adr && doc.path.starts_with(&prefix))
+}
+
 fn check_unit_facts(
     unit: &Unit,
     role: Role,
-    authorities: &[AmbientAuthority],
+    repo: &RepoSnapshot,
     findings: &mut Vec<Finding>,
 ) {
+    let authorities = &repo.ambient_authorities;
+    let ffi_exempt = has_ffi_adr(unit, repo);
     for fact in &unit.facts {
         match fact.kind {
             FactKind::HostImport => {
@@ -128,13 +140,13 @@ fn check_unit_facts(
                 }
             }
             FactKind::UnsafeEscape => {
-                if role != Role::Checks {
+                if role != Role::Checks && !ffi_exempt {
                     findings.push(Finding {
                         rule: RuleId::F1_2,
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
-                            "Remove unsafe or unsound escape `{}`; replace with a safe concrete type or ADR-scoped boundary.",
+                            "Remove unsafe or unsound escape `{}`; replace with a safe concrete type or declare `ffi_adr = \"D<N>\"` backed by `docs/adr/D<N>-*.md`.",
                             fact.detail
                         ),
                     });

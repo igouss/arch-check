@@ -1,145 +1,7 @@
 use arch_check_core::ir::{FactKind, SourceFact};
+use tree_sitter::{Node, Parser};
 
 use super::FileAnalysis;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum TokenKind {
-    Ident(String),
-    At,
-    Dot,
-    LBrace,
-    RBrace,
-    LBracket,
-    RBracket,
-    Colon,
-    Comma,
-    StringLit(String),
-    Comment(String),
-    Other(char),
-}
-
-#[derive(Debug, Clone)]
-struct Token {
-    kind: TokenKind,
-    line: usize,
-}
-
-fn tokenize(src: &str) -> Vec<Token> {
-    let mut tokens = Vec::new();
-    let bytes = src.as_bytes();
-    let mut i = 0usize;
-    let mut line = 1usize;
-
-    while i < bytes.len() {
-        let ch = bytes[i] as char;
-        if ch == '\n' {
-            line += 1;
-            i += 1;
-            continue;
-        }
-        if ch.is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-        if ch == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-            let start = i;
-            let comment_line = line;
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            tokens.push(Token {
-                kind: TokenKind::Comment(src[start..i].to_owned()),
-                line: comment_line,
-            });
-            continue;
-        }
-        if ch == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            let start = i;
-            let comment_line = line;
-            i += 2;
-            let mut depth = 1usize;
-            while i + 1 < bytes.len() && depth > 0 {
-                if bytes[i] == b'\n' {
-                    line += 1;
-                }
-                if bytes[i] == b'/' && bytes[i + 1] == b'*' {
-                    depth += 1;
-                    i += 2;
-                } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            tokens.push(Token {
-                kind: TokenKind::Comment(src[start..i.min(bytes.len())].to_owned()),
-                line: comment_line,
-            });
-            continue;
-        }
-        if ch == '"' {
-            let lit_line = line;
-            i += 1;
-            let mut buf = String::new();
-            while i < bytes.len() {
-                let c = bytes[i] as char;
-                if c == '\\' && i + 1 < bytes.len() {
-                    buf.push(bytes[i + 1] as char);
-                    i += 2;
-                    continue;
-                }
-                if c == '"' {
-                    i += 1;
-                    break;
-                }
-                if c == '\n' {
-                    line += 1;
-                }
-                buf.push(c);
-                i += 1;
-            }
-            tokens.push(Token {
-                kind: TokenKind::StringLit(buf),
-                line: lit_line,
-            });
-            continue;
-        }
-        if ch.is_ascii_alphabetic() || ch == '_' {
-            let start = i;
-            let tok_line = line;
-            i += 1;
-            while i < bytes.len() {
-                let c = bytes[i] as char;
-                if c.is_ascii_alphanumeric() || c == '_' {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-            tokens.push(Token {
-                kind: TokenKind::Ident(src[start..i].to_owned()),
-                line: tok_line,
-            });
-            continue;
-        }
-        let kind = match ch {
-            '@' => TokenKind::At,
-            '.' => TokenKind::Dot,
-            '{' => TokenKind::LBrace,
-            '}' => TokenKind::RBrace,
-            '[' => TokenKind::LBracket,
-            ']' => TokenKind::RBracket,
-            ':' => TokenKind::Colon,
-            ',' => TokenKind::Comma,
-            other => TokenKind::Other(other),
-        };
-        tokens.push(Token { kind, line });
-        i += 1;
-    }
-    tokens
-}
 
 #[derive(Debug, Default)]
 pub struct BloodPackageManifest {
@@ -149,238 +11,310 @@ pub struct BloodPackageManifest {
     pub dev_deps: Vec<String>,
 }
 
-pub fn parse_package_manifest(content: &str) -> BloodPackageManifest {
-    let tokens: Vec<Token> = tokenize(content)
-        .into_iter()
-        .filter(|t| !matches!(t.kind, TokenKind::Comment(_)))
-        .collect();
-    let mut manifest = BloodPackageManifest::default();
-    let mut i = 0usize;
-    while i < tokens.len() {
-        if let TokenKind::Ident(ref key) = tokens[i].kind
-            && i + 1 < tokens.len()
-            && tokens[i + 1].kind == TokenKind::Colon
-        {
-            match key.as_str() {
-                "name" => {
-                    if let Some(Token {
-                        kind: TokenKind::StringLit(val),
-                        ..
-                    }) = tokens.get(i + 2)
-                    {
-                        manifest.name = Some(val.clone());
-                    }
-                }
-                "caps" => {
-                    manifest.caps = parse_bracket_list(&tokens, i + 2);
-                }
-                "deps" | "dependencies" => {
-                    manifest.prod_deps = parse_bracket_list(&tokens, i + 2);
-                }
-                "dev_deps" | "dev_dependencies" => {
-                    manifest.dev_deps = parse_bracket_list(&tokens, i + 2);
-                }
-                _ => {}
+fn parse_tree(content: &str) -> Option<tree_sitter::Tree> {
+    let mut parser = Parser::new();
+    parser.set_language(&tree_sitter_blood::LANGUAGE.into()).ok()?;
+    parser.parse(content, None)
+}
+
+fn node_text<'a>(node: Node<'_>, src: &'a [u8]) -> &'a str {
+    node.utf8_text(src).unwrap_or("")
+}
+
+fn line_of(node: Node<'_>) -> usize {
+    node.start_position().row + 1
+}
+
+fn strip_quotes(raw: &str) -> &str {
+    raw.trim().trim_matches('"')
+}
+
+fn collect_list_items(node: Node<'_>, src: &[u8], out: &mut Vec<String>) {
+    match node.kind() {
+        "string" => {
+            let val = strip_quotes(node_text(node, src));
+            if !val.is_empty() {
+                out.push(val.to_owned());
             }
+            return;
         }
-        i += 1;
+        "implicit_variant" => {
+            let val = node_text(node, src).trim().trim_start_matches('.');
+            if !val.is_empty() {
+                out.push(val.to_owned());
+            }
+            return;
+        }
+        "identifier" | "raw_identifier" => {
+            let val = node_text(node, src).trim();
+            if !val.is_empty() {
+                out.push(val.to_owned());
+            }
+            return;
+        }
+        _ => {}
+    }
+
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect_list_items(child, src, out);
+    }
+}
+
+fn extract_manifest_fields(content: &str) -> Vec<(String, Vec<String>, Option<String>)> {
+    let Some(tree) = parse_tree(content) else {
+        return Vec::new();
+    };
+    let root = tree.root_node();
+    let src = content.as_bytes();
+    let mut results = Vec::new();
+
+    fn walk_manifest(
+        node: Node<'_>,
+        src: &[u8],
+        out: &mut Vec<(String, Vec<String>, Option<String>)>,
+    ) {
+        if node.kind() == "field_initializer" {
+            let Some(name_node) = node.child_by_field_name("name") else {
+                return;
+            };
+            let Some(val_node) = node.child_by_field_name("value") else {
+                return;
+            };
+            let key = node_text(name_node, src).trim().to_owned();
+            let scalar = if val_node.kind() == "string"
+                || val_node
+                    .named_child(0)
+                    .is_some_and(|c| c.kind() == "string")
+            {
+                Some(strip_quotes(node_text(val_node, src)).to_owned())
+            } else {
+                None
+            };
+            let mut items = Vec::new();
+            collect_list_items(val_node, src, &mut items);
+            out.push((key, items, scalar));
+            return;
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            walk_manifest(child, src, out);
+        }
+    }
+
+    walk_manifest(root, src, &mut results);
+    results
+}
+
+pub fn parse_package_manifest(content: &str) -> BloodPackageManifest {
+    let mut manifest = BloodPackageManifest::default();
+    for (key, items, scalar) in extract_manifest_fields(content) {
+        match key.as_str() {
+            "name" => {
+                manifest.name = scalar.or_else(|| items.into_iter().next());
+            }
+            "caps" => manifest.caps = items,
+            "deps" | "dependencies" => manifest.prod_deps = items,
+            "dev_deps" | "dev_dependencies" => manifest.dev_deps = items,
+            _ => {}
+        }
     }
     manifest
 }
 
 pub fn parse_workspace_members(content: &str) -> Vec<String> {
-    let tokens: Vec<Token> = tokenize(content)
-        .into_iter()
-        .filter(|t| !matches!(t.kind, TokenKind::Comment(_)))
-        .collect();
-    for i in 0..tokens.len() {
-        if let TokenKind::Ident(ref key) = tokens[i].kind
-            && key == "members"
-            && tokens.get(i + 1).is_some_and(|t| t.kind == TokenKind::Colon)
-        {
-            return parse_bracket_list(&tokens, i + 2);
+    for (key, items, _) in extract_manifest_fields(content) {
+        if key == "members" {
+            return items;
         }
     }
     Vec::new()
 }
 
-fn parse_bracket_list(tokens: &[Token], start: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    if tokens.get(start).map(|t| &t.kind) != Some(&TokenKind::LBracket) {
+pub fn analyze(rel_path: &str, content: &str, is_entry: bool) -> FileAnalysis {
+    let mut out = FileAnalysis::default();
+    let Some(tree) = parse_tree(content) else {
         return out;
+    };
+    let root = tree.root_node();
+    let src = content.as_bytes();
+
+    if is_entry {
+        out.export_count = count_public_exports(root, src);
     }
-    let mut i = start + 1;
-    while i < tokens.len() {
-        match &tokens[i].kind {
-            TokenKind::RBracket => break,
-            TokenKind::StringLit(s) => out.push(s.clone()),
-            TokenKind::Dot => {
-                if let Some(Token {
-                    kind: TokenKind::Ident(ident),
-                    ..
-                }) = tokens.get(i + 1)
-                {
-                    out.push(ident.clone());
-                    i += 1;
-                }
-            }
-            TokenKind::Ident(ident) => out.push(ident.clone()),
-            TokenKind::At
-            | TokenKind::LBrace
-            | TokenKind::RBrace
-            | TokenKind::LBracket
-            | TokenKind::Colon
-            | TokenKind::Comma
-            | TokenKind::Comment(_)
-            | TokenKind::Other(_) => {}
-        }
-        i += 1;
-    }
+
+    visit(root, src, rel_path, &mut out);
     out
 }
 
-pub fn analyze(rel_path: &str, content: &str, is_entry: bool) -> FileAnalysis {
-    let mut out = FileAnalysis::default();
-    let tokens = tokenize(content);
-    let mut brace_depth = 0usize;
+fn has_pub_visibility(node: Node<'_>, src: &[u8]) -> bool {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "visibility" {
+            return node_text(child, src).trim() == "pub";
+        }
+    }
+    false
+}
 
-    let mut i = 0usize;
-    while i < tokens.len() {
-        let tok = &tokens[i];
-        match &tok.kind {
-            TokenKind::LBrace => brace_depth += 1,
-            TokenKind::RBrace => brace_depth = brace_depth.saturating_sub(1),
-            TokenKind::Comment(text) => {
-                if text.contains("@deprecated")
-                    || text.to_ascii_lowercase().contains("todo(compat)")
-                {
+fn count_public_exports(root: Node<'_>, src: &[u8]) -> usize {
+    let mut count = 0usize;
+    let mut cursor = root.walk();
+    for child in root.children(&mut cursor) {
+        if matches!(
+            child.kind(),
+            "fn_item"
+                | "struct_item"
+                | "enum_item"
+                | "const_item"
+                | "type_item"
+                | "service_item"
+                | "bundle_item"
+                | "layer_item"
+                | "trait_item"
+        ) && has_pub_visibility(child, src)
+        {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn has_direct_token(node: Node<'_>, kind: &str) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|c| c.kind() == kind)
+}
+
+fn compact_dotted(raw: &str) -> String {
+    raw.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn visit(node: Node<'_>, src: &[u8], rel_path: &str, out: &mut FileAnalysis) {
+    match node.kind() {
+        "string" | "raw_string" | "block_string" | "bytes_string" | "c_string" | "char" => return,
+        "line_comment" | "doc_comment" => {
+            let text = node_text(node, src);
+            if text.contains("@deprecated")
+                || text.to_ascii_lowercase().contains("todo(compat)")
+            {
+                out.facts.push(SourceFact {
+                    kind: FactKind::Deprecation,
+                    path: rel_path.to_owned(),
+                    line: line_of(node),
+                    detail: String::from("@deprecated"),
+                });
+            }
+            return;
+        }
+        "attribute" => {
+            let raw = node_text(node, src).trim();
+            let name = raw
+                .trim_start_matches('@')
+                .split(['(', ' ', '\t'])
+                .next()
+                .unwrap_or("");
+            match name {
+                "allow" | "expect" => out.facts.push(SourceFact {
+                    kind: FactKind::LintSuppression,
+                    path: rel_path.to_owned(),
+                    line: line_of(node),
+                    detail: format!("@{name}"),
+                }),
+                "deprecated" => out.facts.push(SourceFact {
+                    kind: FactKind::Deprecation,
+                    path: rel_path.to_owned(),
+                    line: line_of(node),
+                    detail: String::from("@deprecated"),
+                }),
+                "test" => out.facts.push(SourceFact {
+                    kind: FactKind::InlineTest,
+                    path: rel_path.to_owned(),
+                    line: line_of(node),
+                    detail: String::from("@test"),
+                }),
+                _ => {}
+            }
+            return;
+        }
+        "test_item" => {
+            out.facts.push(SourceFact {
+                kind: FactKind::InlineTest,
+                path: rel_path.to_owned(),
+                line: line_of(node),
+                detail: String::from("test/prop item"),
+            });
+        }
+        "needs_clause" => {
+            out.facts.push(SourceFact {
+                kind: FactKind::HostImport,
+                path: rel_path.to_owned(),
+                line: line_of(node),
+                detail: node_text(node, src).trim().to_owned(),
+            });
+        }
+        "provide_expr" => {
+            out.facts.push(SourceFact {
+                kind: FactKind::HostGlobal,
+                path: rel_path.to_owned(),
+                line: line_of(node),
+                detail: String::from("provide"),
+            });
+        }
+        "service_item" | "fn_item" => {
+            if has_direct_token(node, "extern") {
+                out.facts.push(SourceFact {
+                    kind: FactKind::UnsafeEscape,
+                    path: rel_path.to_owned(),
+                    line: line_of(node),
+                    detail: String::from("extern"),
+                });
+            }
+        }
+        "scope_expr" | "fork_expr" | "all_expr" | "race_expr" | "with_timeout_expr" => {
+            out.facts.push(SourceFact {
+                kind: FactKind::AsyncConstruct,
+                path: rel_path.to_owned(),
+                line: line_of(node),
+                detail: node.kind().trim_end_matches("_expr").to_owned(),
+            });
+        }
+        "member_expr" => {
+            let parent_is_member = node
+                .parent()
+                .is_some_and(|p| p.kind() == "member_expr");
+            if !parent_is_member {
+                let full = compact_dotted(node_text(node, src));
+                if let Some(after_sys) = full.strip_prefix("std.sys.") {
+                    let line = line_of(node);
+                    if after_sys == "Stdio" || after_sys.starts_with("Stdio.") {
+                        out.facts.push(SourceFact {
+                            kind: FactKind::ConsoleOutput,
+                            path: rel_path.to_owned(),
+                            line,
+                            detail: full.clone(),
+                        });
+                    } else {
+                        out.facts.push(SourceFact {
+                            kind: FactKind::HostImport,
+                            path: rel_path.to_owned(),
+                            line,
+                            detail: full.clone(),
+                        });
+                    }
                     out.facts.push(SourceFact {
-                        kind: FactKind::Deprecation,
+                        kind: FactKind::AmbientRef,
                         path: rel_path.to_owned(),
-                        line: tok.line,
-                        detail: String::from("@deprecated"),
+                        line,
+                        detail: full,
                     });
                 }
             }
-            TokenKind::At => {
-                if let Some(Token {
-                    kind: TokenKind::Ident(attr),
-                    line,
-                }) = tokens.get(i + 1)
-                {
-                    match attr.as_str() {
-                        "allow" | "expect" => out.facts.push(SourceFact {
-                            kind: FactKind::LintSuppression,
-                            path: rel_path.to_owned(),
-                            line: *line,
-                            detail: format!("@{attr}"),
-                        }),
-                        "deprecated" => out.facts.push(SourceFact {
-                            kind: FactKind::Deprecation,
-                            path: rel_path.to_owned(),
-                            line: *line,
-                            detail: String::from("@deprecated"),
-                        }),
-                        "test" => out.facts.push(SourceFact {
-                            kind: FactKind::InlineTest,
-                            path: rel_path.to_owned(),
-                            line: *line,
-                            detail: String::from("@test"),
-                        }),
-                        _ => {}
-                    }
-                }
-            }
-            TokenKind::Ident(ident) => {
-                if is_entry
-                    && brace_depth == 0
-                    && ident == "pub"
-                    && let Some(Token {
-                        kind: TokenKind::Ident(next),
-                        ..
-                    }) = tokens.get(i + 1)
-                    && matches!(
-                        next.as_str(),
-                        "fn" | "struct"
-                            | "enum"
-                            | "type"
-                            | "trait"
-                            | "const"
-                            | "service"
-                            | "layer"
-                            | "use"
-                    )
-                {
-                    out.export_count += 1;
-                }
-
-                match ident.as_str() {
-                    "unsafe" | "ffi" => out.facts.push(SourceFact {
-                        kind: FactKind::UnsafeEscape,
-                        path: rel_path.to_owned(),
-                        line: tok.line,
-                        detail: ident.clone(),
-                    }),
-                    "async" | "await" | "spawn" => out.facts.push(SourceFact {
-                        kind: FactKind::AsyncConstruct,
-                        path: rel_path.to_owned(),
-                        line: tok.line,
-                        detail: ident.clone(),
-                    }),
-                    _ => {}
-                }
-
-                // Detect dotted paths like `std.sys.Fs` or `std.sys.Stdio.println`
-                if ident == "std"
-                    && tokens.get(i + 1).is_some_and(|t| t.kind == TokenKind::Dot)
-                {
-                    let mut path_parts = vec![ident.as_str()];
-                    let mut j = i + 1;
-                    while j + 1 < tokens.len() && tokens[j].kind == TokenKind::Dot {
-                        if let TokenKind::Ident(ref seg) = tokens[j + 1].kind {
-                            path_parts.push(seg.as_str());
-                            j += 2;
-                        } else {
-                            break;
-                        }
-                    }
-                    let full = path_parts.join(".");
-                    if path_parts.get(1) == Some(&"sys") {
-                        if path_parts.get(2) == Some(&"Stdio") {
-                            out.facts.push(SourceFact {
-                                kind: FactKind::ConsoleOutput,
-                                path: rel_path.to_owned(),
-                                line: tok.line,
-                                detail: full.clone(),
-                            });
-                        } else {
-                            out.facts.push(SourceFact {
-                                kind: FactKind::HostImport,
-                                path: rel_path.to_owned(),
-                                line: tok.line,
-                                detail: full.clone(),
-                            });
-                        }
-                        out.facts.push(SourceFact {
-                            kind: FactKind::AmbientRef,
-                            path: rel_path.to_owned(),
-                            line: tok.line,
-                            detail: full,
-                        });
-                    }
-                    i = j;
-                    continue;
-                }
-            }
-            TokenKind::Dot
-            | TokenKind::LBracket
-            | TokenKind::RBracket
-            | TokenKind::Colon
-            | TokenKind::Comma
-            | TokenKind::StringLit(_)
-            | TokenKind::Other(_) => {}
         }
-        i += 1;
+        _ => {}
     }
-    out
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        visit(child, src, rel_path, out);
+    }
 }

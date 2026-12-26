@@ -23,6 +23,7 @@ fn base_unit(name: &str, language: Language, role: Role) -> Unit {
         port: None,
         calls: None,
         contexts: Vec::new(),
+        ffi_adr: None,
         max_pub_items: None,
         prod_deps: Vec::new(),
         dev_deps: Vec::new(),
