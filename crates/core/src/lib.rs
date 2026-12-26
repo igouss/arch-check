@@ -17,7 +17,6 @@
 
 extern crate alloc;
 
-mod ambient;
 mod graph;
 pub mod ir;
 pub mod rules;
@@ -25,7 +24,6 @@ mod source;
 
 use alloc::vec::Vec;
 
-pub use ambient::{merge_clippy_ambient, render_rust_ambient};
 pub use rules::{Finding, Lint, LintConfig, LintLevel, lint_catalog};
 
 #[must_use]

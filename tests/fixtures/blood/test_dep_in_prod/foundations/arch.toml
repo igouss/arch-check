@@ -1,9 +1,0 @@
-[[unit]]
-name = "kit-testing"
-path = "packages/kit-testing"
-role = "kit-testing"
-
-[[unit]]
-name = "demo"
-path = "packages/demo"
-role = "app"

@@ -2,9 +2,21 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::ambient::render_rust_ambient;
-use crate::ir::{AmbientAuthority, FactKind, Language, RepoSnapshot, Role, SourceFact, Unit};
+use crate::ir::{FactKind, Language, RepoSnapshot, Role, SourceFact, Unit};
 use crate::rules::{Finding, Lint, LintLevel};
+
+fn push_test_reads_repo_finding(fact: &SourceFact, findings: &mut Vec<Finding>) {
+    findings.push(Finding {
+        lint: Lint::TestReadsRepoFiles,
+        level: LintLevel::Deny,
+        path: fact.path.clone(),
+        line: Some(fact.line),
+        message: format!(
+            "Tests must not read committed repo files outside `fixtures/` and temp dirs (`{}`); test observable behavior through the public API.",
+            fact.detail
+        ),
+    });
+}
 
 pub fn check_sources(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
     for unit in &repo.units {
@@ -13,86 +25,35 @@ pub fn check_sources(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
         };
 
         check_unit_purity_and_surface(unit, role, findings);
-        check_unit_facts(unit, role, repo, findings);
-        check_unit_ambient_config(unit, role, &repo.ambient_authorities, findings);
+        check_unit_facts(unit, role, findings);
     }
 
     for fact in &repo.test_facts {
-        match fact.kind {
-            FactKind::TestReadsRepo => findings.push(Finding {
-                lint: Lint::TestReadsRepoFiles,
-                level: LintLevel::Deny,
-                path: fact.path.clone(),
-                line: Some(fact.line),
-                message: format!(
-                    "Tests must not read committed repo files outside `fixtures/` and temp dirs (`{}`); test observable behavior through the public API.",
-                    fact.detail
-                ),
-            }),
-            FactKind::ImplComment => findings.push(Finding {
-                lint: Lint::ImplementationComment,
-                level: LintLevel::Deny,
-                path: fact.path.clone(),
-                line: Some(fact.line),
-                message: String::from(
-                    "Remove implementation comment; keep code self-documenting (doc comments `///`, `//!`, `/** */` and test `covers:` lines are allowed).",
-                ),
-            }),
-            FactKind::HostImport
-            | FactKind::HostGlobal
-            | FactKind::UnsafeEscape
-            | FactKind::ConsoleOutput
-            | FactKind::AsyncConstruct
-            | FactKind::InlineTest
-            | FactKind::LintSuppression
-            | FactKind::Deprecation
-            | FactKind::AmbientImport
-            | FactKind::AmbientRef => {}
+        if fact.kind == FactKind::TestReadsRepo {
+            push_test_reads_repo_finding(fact, findings);
         }
     }
 }
 
 fn check_unit_purity_and_surface(unit: &Unit, role: Role, findings: &mut Vec<Finding>) {
-    if role.is_pure_core() {
-        match unit.language {
-            Language::Rust => {
-                if !unit.is_tier0_file_unit
-                    && unit.require_no_std
-                    && let Some(has_no_std) = unit.has_no_std
-                    && (!has_no_std || unit.has_extern_std)
-                {
-                    let path = unit
-                        .lib_path
-                        .clone()
-                        .unwrap_or_else(|| unit.manifest_path.clone());
-                    findings.push(Finding {
-                        lint: Lint::ImpureCore,
-                        level: LintLevel::Deny,
-                        path,
-                        line: None,
-                        message: String::from(
-                            "Declare `#![no_std]` and remove any `extern crate std`.",
-                        ),
-                    });
-                }
-            }
-            Language::Blood => {
-                if !unit.caps.is_empty() {
-                    findings.push(Finding {
-                        lint: Lint::ImpureCore,
-                        level: LintLevel::Deny,
-                        path: unit.manifest_path.clone(),
-                        line: None,
-                        message: format!(
-                            "Pure {} package must declare `caps: []` (found: {}).",
-                            role.as_str(),
-                            unit.caps.join(", ")
-                        ),
-                    });
-                }
-            }
-            Language::TypeScript | Language::Custom(_) => {}
-        }
+    if role.is_pure_core()
+        && unit.language == Language::Rust
+        && !unit.is_tier0_file_unit
+        && unit.require_no_std
+        && let Some(has_no_std) = unit.has_no_std
+        && (!has_no_std || unit.has_extern_std)
+    {
+        let path = unit
+            .lib_path
+            .clone()
+            .unwrap_or_else(|| unit.manifest_path.clone());
+        findings.push(Finding {
+            lint: Lint::ImpureCore,
+            level: LintLevel::Deny,
+            path,
+            line: None,
+            message: String::from("Declare `#![no_std]` and remove any `extern crate std`."),
+        });
     }
 
     if matches!(role, Role::Domain | Role::Kit) {
@@ -118,13 +79,7 @@ fn has_ffi_exemption(unit: &Unit, role: Role) -> bool {
             .is_some_and(|id| !id.trim().is_empty())
 }
 
-fn check_unit_facts(
-    unit: &Unit,
-    role: Role,
-    repo: &RepoSnapshot,
-    findings: &mut Vec<Finding>,
-) {
-    let authorities = &repo.ambient_authorities;
+fn check_unit_facts(unit: &Unit, role: Role, findings: &mut Vec<Finding>) {
     let ffi_exempt = has_ffi_exemption(unit, role);
     for fact in &unit.facts {
         match fact.kind {
@@ -159,14 +114,14 @@ fn check_unit_facts(
                 }
             }
             FactKind::UnsafeEscape => {
-                if role != Role::Checks && !ffi_exempt {
+                if !ffi_exempt {
                     findings.push(Finding {
                         lint: Lint::UnsafeEscape,
                         level: LintLevel::Deny,
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
-                            "Remove unsafe or unsound escape `{}`; replace with a safe concrete type or isolate FFI in a non-core adapter declaring `ffi_adr`.",
+                            "Remove unsafe or unsound escape `{}`; replace with a safe concrete type or isolate FFI in a non-core unit declaring `ffi_adr`.",
                             fact.detail
                         ),
                     });
@@ -180,7 +135,7 @@ fn check_unit_facts(
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
-                            "Remove console/stdio output `{}` from {}; emit telemetry in adapters/runtime.",
+                            "Remove console/stdio output `{}` from {}; emit telemetry in entry.",
                             fact.detail,
                             role.as_str()
                         ),
@@ -195,7 +150,7 @@ fn check_unit_facts(
                         path: fact.path.clone(),
                         line: Some(fact.line),
                         message: format!(
-                            "Keep domain synchronous (found `{}`); move async effects to ports/app.",
+                            "Keep domain synchronous (found `{}`); move async effects to app/entry.",
                             fact.detail
                         ),
                     });
@@ -230,146 +185,17 @@ fn check_unit_facts(
                 }
             }
             FactKind::Deprecation => {
-                if role != Role::Checks {
-                    findings.push(Finding {
-                        lint: Lint::CompatShim,
-                        level: LintLevel::Deny,
-                        path: fact.path.clone(),
-                        line: Some(fact.line),
-                        message: String::from(
-                            "Refactor all callers and delete obsolete symbols instead of leaving deprecation/compat shims.",
-                        ),
-                    });
-                }
-            }
-            FactKind::AmbientImport | FactKind::AmbientRef => {
-                if role.is_ambient_scoped() && !authorities.is_empty() {
-                    check_ambient_fact(unit, fact, authorities, findings);
-                }
-            }
-            FactKind::TestReadsRepo => {
                 findings.push(Finding {
-                    lint: Lint::TestReadsRepoFiles,
-                    level: LintLevel::Deny,
-                    path: fact.path.clone(),
-                    line: Some(fact.line),
-                    message: format!(
-                        "Tests must not read committed repo files outside `fixtures/` and temp dirs (`{}`); test observable behavior through the public API.",
-                        fact.detail
-                    ),
-                });
-            }
-            FactKind::ImplComment => {
-                findings.push(Finding {
-                    lint: Lint::ImplementationComment,
+                    lint: Lint::CompatShim,
                     level: LintLevel::Deny,
                     path: fact.path.clone(),
                     line: Some(fact.line),
                     message: String::from(
-                        "Remove implementation comment; keep code self-documenting (doc comments `///`, `//!`, `/** */` and test `covers:` lines are allowed).",
+                        "Refactor all callers and delete obsolete symbols instead of leaving deprecation/compat shims.",
                     ),
                 });
             }
+            FactKind::TestReadsRepo => push_test_reads_repo_finding(fact, findings),
         }
-    }
-}
-
-fn check_ambient_fact(
-    unit: &Unit,
-    fact: &SourceFact,
-    authorities: &[AmbientAuthority],
-    findings: &mut Vec<Finding>,
-) {
-    for auth in authorities {
-        if auth.granted.iter().any(|g| g == &unit.name) {
-            continue;
-        }
-        let matched = match fact.kind {
-            FactKind::AmbientImport => {
-                auth.imports.iter().any(|imp| imp == &fact.detail)
-                    || auth.paths.iter().any(|p| p == &fact.detail)
-            }
-            FactKind::AmbientRef => {
-                auth.globals.iter().any(|g| g == &fact.detail)
-                    || auth.paths.iter().any(|p| p == &fact.detail)
-                    || auth.types.iter().any(|t| t == &fact.detail)
-            }
-            FactKind::HostImport
-            | FactKind::HostGlobal
-            | FactKind::UnsafeEscape
-            | FactKind::ConsoleOutput
-            | FactKind::AsyncConstruct
-            | FactKind::InlineTest
-            | FactKind::LintSuppression
-            | FactKind::Deprecation
-            | FactKind::TestReadsRepo
-            | FactKind::ImplComment => false,
-        };
-        if matched {
-            findings.push(Finding {
-                lint: Lint::UngrantedAmbientAuthority,
-                level: LintLevel::Deny,
-                path: fact.path.clone(),
-                line: Some(fact.line),
-                message: format!(
-                    "Ambient authority \"{}\" (`{}`) is not granted to \"{}\" in `foundations/ambient.toml`.",
-                    auth.name, fact.detail, unit.name
-                ),
-            });
-        }
-    }
-}
-
-fn check_unit_ambient_config(
-    unit: &Unit,
-    role: Role,
-    authorities: &[AmbientAuthority],
-    findings: &mut Vec<Finding>,
-) {
-    if authorities.is_empty() || !role.is_ambient_scoped() {
-        return;
-    }
-
-    match unit.language {
-        Language::Rust => {
-            if !unit.is_tier0_file_unit
-                && let Some(clippy_path) = &unit.clippy_toml_path
-            {
-                let expected = render_rust_ambient(&unit.name, authorities);
-                let actual = unit.clippy_toml_content.as_deref().unwrap_or("");
-                if !actual.contains(&expected) {
-                    findings.push(Finding {
-                        lint: Lint::UngrantedAmbientAuthority,
-                        level: LintLevel::Deny,
-                        path: clippy_path.clone(),
-                        line: None,
-                        message: String::from(
-                            "Run `arch-check ambient` to sync ambient-authority disallow lists in `clippy.toml`.",
-                        ),
-                    });
-                }
-            }
-        }
-        Language::Blood => {
-            for cap in &unit.caps {
-                for auth in authorities {
-                    if auth.cap.as_deref() == Some(cap.as_str())
-                        && !auth.granted.iter().any(|g| g == &unit.name)
-                    {
-                        findings.push(Finding {
-                            lint: Lint::UngrantedAmbientAuthority,
-                            level: LintLevel::Deny,
-                            path: unit.manifest_path.clone(),
-                            line: None,
-                            message: format!(
-                                "Blood capability `{cap}` (authority \"{}\") is not granted to \"{}\" in `foundations/ambient.toml`.",
-                                auth.name, unit.name
-                            ),
-                        });
-                    }
-                }
-            }
-        }
-        Language::TypeScript | Language::Custom(_) => {}
     }
 }

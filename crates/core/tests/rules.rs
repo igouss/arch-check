@@ -5,28 +5,18 @@ use alloc::vec::Vec;
 
 extern crate alloc;
 
-use arch_check_core::ir::{
-    AmbientAuthority, BloodConfig, ConfinedRule, FactKind, Language, RepoSnapshot, Role,
-    SourceFact, Unit,
-};
-use arch_check_core::{Lint, LintConfig, LintLevel, check_repo, lint_catalog, render_rust_ambient};
+use arch_check_core::ir::{FactKind, Language, RepoSnapshot, Role, SourceFact, Unit};
+use arch_check_core::{Lint, LintConfig, LintLevel, check_repo, lint_catalog};
 
 fn base_unit(name: &str, language: Language, role: Role) -> Unit {
     Unit {
         name: String::from(name),
         manifest_path: String::from("manifest"),
-        dir_path: String::from(name),
         language,
         role: Some(role),
-        raw_role: Some(String::from(role.as_str())),
         context: Some(String::from("demo")),
-        port: None,
-        calls: None,
-        contexts: Vec::new(),
         ffi_adr: None,
         prod_deps: Vec::new(),
-        dev_deps: Vec::new(),
-        caps: Vec::new(),
         is_tier0_file_unit: false,
         has_workspace_lints: true,
         has_tsconfig: true,
@@ -34,37 +24,26 @@ fn base_unit(name: &str, language: Language, role: Role) -> Unit {
         has_no_std: Some(true),
         has_extern_std: false,
         lib_path: Some(String::from("src/lib.rs")),
-        clippy_toml_path: None,
-        clippy_toml_content: None,
         src_test_files: Vec::new(),
         facts: Vec::new(),
     }
 }
 
 #[test]
-fn graph_lints_apply_identically_across_any_language() {
-    for lang in [
-        Language::Rust,
-        Language::TypeScript,
-        Language::Blood,
-        Language::Custom(String::from("go")),
-    ] {
-        let app = base_unit("demo-app", lang.clone(), Role::App);
-        let mut domain = base_unit("demo-domain", lang.clone(), Role::Domain);
+fn graph_lints_apply_identically_across_languages() {
+    for lang in [Language::Rust, Language::TypeScript] {
+        let app = base_unit("demo-app", lang, Role::App);
+        let test_kit = base_unit("demo-test", lang, Role::Test);
+        let mut domain = base_unit("demo-domain", lang, Role::Domain);
         domain.prod_deps = vec![
             String::from("demo-app"),
+            String::from("demo-test"),
             String::from("unlisted-http"),
-            String::from("sqlx-postgres"),
         ];
 
         let repo = RepoSnapshot {
-            units: vec![app, domain],
+            units: vec![app, test_kit, domain],
             domain_deps_allow: vec![String::from("serde")],
-            confined_rules: vec![ConfinedRule {
-                pattern: String::from("sqlx*"),
-                adapter: String::from("pg-store"),
-            }],
-            blood_config: BloodConfig::default(),
             ..RepoSnapshot::default()
         };
 
@@ -78,21 +57,16 @@ fn graph_lints_apply_identically_across_any_language() {
             "unlisted_domain_dep missing for {lang:?}"
         );
         assert!(
-            lints.contains(&Lint::LeakedConfinedDep),
-            "leaked_confined_dep missing for {lang:?}"
+            lints.contains(&Lint::TestDepInProd),
+            "test_dep_in_prod missing for {lang:?}"
         );
     }
 }
 
 #[test]
-fn source_fact_lints_enforce_full_parity_regardless_of_language() {
-    for lang in [
-        Language::Rust,
-        Language::TypeScript,
-        Language::Blood,
-        Language::Custom(String::from("python")),
-    ] {
-        let mut unit = base_unit("core", lang.clone(), Role::Domain);
+fn source_fact_lints_enforce_full_parity_across_languages() {
+    for lang in [Language::Rust, Language::TypeScript] {
+        let mut unit = base_unit("core", lang, Role::Domain);
         unit.facts = vec![
             SourceFact {
                 kind: FactKind::HostImport,
@@ -130,27 +104,10 @@ fn source_fact_lints_enforce_full_parity_regardless_of_language() {
                 line: 6,
                 detail: String::from("@deprecated"),
             },
-            SourceFact {
-                kind: FactKind::AmbientRef,
-                path: String::from("src/a"),
-                line: 7,
-                detail: String::from("clock.now"),
-            },
-            SourceFact {
-                kind: FactKind::ImplComment,
-                path: String::from("src/a"),
-                line: 8,
-                detail: String::from("comment"),
-            },
         ];
 
         let repo = RepoSnapshot {
             units: vec![unit],
-            ambient_authorities: vec![AmbientAuthority {
-                name: String::from("wall-clock"),
-                globals: vec![String::from("clock.now")],
-                ..AmbientAuthority::default()
-            }],
             test_facts: vec![SourceFact {
                 kind: FactKind::TestReadsRepo,
                 path: String::from("tests/a"),
@@ -168,9 +125,7 @@ fn source_fact_lints_enforce_full_parity_regardless_of_language() {
             Lint::AsyncInDomain,
             Lint::SilentLintSuppression,
             Lint::CompatShim,
-            Lint::UngrantedAmbientAuthority,
             Lint::TestReadsRepoFiles,
-            Lint::ImplementationComment,
         ] {
             assert!(
                 lints.contains(&expected),
@@ -197,16 +152,16 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
             detail: String::from("#[deprecated]"),
         },
         SourceFact {
-            kind: FactKind::ImplComment,
+            kind: FactKind::LintSuppression,
             path: String::from("src/lib.rs"),
             line: 4,
-            detail: String::from("comment"),
+            detail: String::from("#[allow(dead_code)]"),
         },
     ];
 
     let mut cfg = LintConfig::default();
     assert!(cfg.apply("arch::purity", LintLevel::Allow).is_ok());
-    assert!(cfg.apply("implementation_comment", LintLevel::Warn).is_ok());
+    assert!(cfg.apply("silent_lint_suppression", LintLevel::Warn).is_ok());
     assert!(cfg.apply("unknown_lint", LintLevel::Deny).is_err());
 
     let repo = RepoSnapshot {
@@ -219,7 +174,7 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
     assert!(
         findings
             .iter()
-            .any(|f| f.lint == Lint::ImplementationComment && f.level == LintLevel::Warn)
+            .any(|f| f.lint == Lint::SilentLintSuppression && f.level == LintLevel::Warn)
     );
     assert!(
         findings
@@ -236,26 +191,7 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
     assert!(
         promoted
             .iter()
-            .any(|f| f.lint == Lint::ImplementationComment && f.level == LintLevel::Deny)
+            .any(|f| f.lint == Lint::SilentLintSuppression && f.level == LintLevel::Deny)
     );
-}
-
-#[test]
-fn rust_ambient_renderer_excludes_granted_authorities() {
-    let auths = vec![AmbientAuthority {
-        name: String::from("wall-clock"),
-        paths: vec![String::from("std::time::SystemTime::now")],
-        types: vec![String::from("std::fs::File")],
-        granted: vec![String::from("clock-adapter")],
-        ..AmbientAuthority::default()
-    }];
-
-    let denied = render_rust_ambient("demo-domain", &auths);
-    assert!(denied.contains("std::time::SystemTime::now"));
-    assert!(denied.contains("std::fs::File"));
-
-    let granted = render_rust_ambient("clock-adapter", &auths);
-    assert!(!granted.contains("std::time::SystemTime::now"));
-    assert!(!granted.contains("std::fs::File"));
-    assert_eq!(lint_catalog().len(), 19);
+    assert_eq!(lint_catalog().len(), 13);
 }

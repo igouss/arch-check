@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use arch_check_core::ir::{FactKind, SourceFact};
 use tree_sitter::{Node, Parser};
 
-use super::{FileAnalysis, is_allowed_test_read_path, is_covers_comment};
+use super::{FileAnalysis, compact_ws, is_allowed_test_read_path, line_of, node_text};
 
 const HOST_IMPORT_PREFIXES: &[&str] = &[
     "std::fs",
@@ -45,29 +45,6 @@ pub fn analyze(rel_path: &str, content: &str, is_test: bool) -> FileAnalysis {
     analysis
 }
 
-fn node_text<'a>(node: Node<'_>, src: &'a [u8]) -> &'a str {
-    node.utf8_text(src).unwrap_or("")
-}
-
-fn line_of(node: Node<'_>) -> usize {
-    node.start_position().row + 1
-}
-
-fn is_rust_doc_comment(kind: &str, raw: &str) -> bool {
-    let trimmed = raw.trim();
-    match kind {
-        "line_comment" => {
-            (trimmed.starts_with("///") && !trimmed.starts_with("////"))
-                || trimmed.starts_with("//!")
-        }
-        "block_comment" => {
-            (trimmed.starts_with("/**") && !trimmed.starts_with("/***") && trimmed != "/**/")
-                || trimmed.starts_with("/*!")
-        }
-        _ => false,
-    }
-}
-
 fn unquote_rust_string(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix('r') {
@@ -101,7 +78,7 @@ fn subtree_has_rust_repo_anchor(node: Node<'_>, src: &[u8]) -> bool {
     match node.kind() {
         "macro_invocation" => {
             if let Some(mac) = node.child_by_field_name("macro") {
-                let name = compact_path(node_text(mac, src));
+                let name = compact_ws(node_text(mac, src));
                 let leaf = name.rsplit("::").next().unwrap_or(name.as_str());
                 if leaf == "file" {
                     return true;
@@ -120,7 +97,7 @@ fn subtree_has_rust_repo_anchor(node: Node<'_>, src: &[u8]) -> bool {
         }
         "call_expression" => {
             if let Some(func) = node.child_by_field_name("function") {
-                let raw = compact_path(node_text(func, src));
+                let raw = compact_ws(node_text(func, src));
                 if raw == "current_dir" || raw.ends_with("::current_dir") {
                     return true;
                 }
@@ -226,7 +203,7 @@ fn direct_path_literal(node: Node<'_>, src: &[u8]) -> Option<String> {
             .and_then(|v| direct_path_literal(v, src)),
         "call_expression" => {
             let func = node.child_by_field_name("function")?;
-            let raw = compact_path(node_text(func, src));
+            let raw = compact_ws(node_text(func, src));
             if raw.ends_with("Path::new") || raw.ends_with("PathBuf::from") {
                 let args = node.child_by_field_name("arguments")?;
                 let first = args.named_child(0)?;
@@ -249,28 +226,21 @@ fn check_rust_test_read_call(
     let Some(func) = node.child_by_field_name("function") else {
         return;
     };
-    let func_kind = func.kind();
-    let callee = compact_path(node_text(func, src));
+    let callee = compact_ws(node_text(func, src));
 
-    let is_content_read = match func_kind {
+    let is_repo_read = match func.kind() {
         "scoped_identifier" => {
             callee.ends_with("fs::read_to_string")
                 || callee.ends_with("fs::read")
+                || callee.ends_with("fs::read_dir")
                 || callee.ends_with("File::open")
         }
-        "identifier" => callee == "read_to_string",
-        "field_expression" => {
-            callee.ends_with(".open") && callee.contains("OpenOptions")
-        }
-        _ => false,
-    };
-    let is_dir_read = match func_kind {
-        "scoped_identifier" => callee.ends_with("fs::read_dir"),
-        "identifier" => callee == "read_dir",
+        "identifier" => matches!(callee.as_str(), "read_to_string" | "read_dir"),
+        "field_expression" => callee.ends_with(".open") && callee.contains("OpenOptions"),
         _ => false,
     };
 
-    if !is_content_read && !is_dir_read {
+    if !is_repo_read {
         return;
     }
     let Some(args) = node.child_by_field_name("arguments") else {
@@ -290,19 +260,7 @@ fn check_rust_test_read_call(
         || subtree_references_ident(first_arg, src, repo_anchors);
     let direct_lit = direct_path_literal(first_arg, src);
 
-    if is_content_read {
-        if anchored || direct_lit.is_some() {
-            let detail = direct_lit
-                .map(|p| format!("{callee}(\"{p}\")"))
-                .unwrap_or(callee);
-            out.facts.push(SourceFact {
-                kind: FactKind::TestReadsRepo,
-                path: rel_path.to_owned(),
-                line: line_of(node),
-                detail,
-            });
-        }
-    } else if is_dir_read && (anchored || direct_lit.is_some()) {
+    if anchored || direct_lit.is_some() {
         let detail = direct_lit
             .map(|p| format!("{callee}(\"{p}\")"))
             .unwrap_or(callee);
@@ -319,7 +277,7 @@ fn collect_use_paths(node: Node<'_>, src: &[u8], prefix: &str, out: &mut Vec<Str
     match node.kind() {
         "scoped_use_list" => {
             let sub_prefix = match node.child_by_field_name("path") {
-                Some(p) => join_rust_path(prefix, &compact_path(node_text(p, src))),
+                Some(p) => join_rust_path(prefix, &compact_ws(node_text(p, src))),
                 None => prefix.to_owned(),
             };
             if let Some(list) = node.child_by_field_name("list") {
@@ -338,7 +296,7 @@ fn collect_use_paths(node: Node<'_>, src: &[u8], prefix: &str, out: &mut Vec<Str
             }
         }
         "scoped_identifier" | "identifier" | "crate" | "super" | "self" => {
-            let text = compact_path(node_text(node, src));
+            let text = compact_ws(node_text(node, src));
             if text == "self" {
                 if !prefix.is_empty() {
                     out.push(prefix.to_owned());
@@ -351,7 +309,7 @@ fn collect_use_paths(node: Node<'_>, src: &[u8], prefix: &str, out: &mut Vec<Str
             if !prefix.is_empty() {
                 out.push(prefix.to_owned());
             } else {
-                let text = compact_path(node_text(node, src));
+                let text = compact_ws(node_text(node, src));
                 let trimmed = text.trim_end_matches("::*");
                 if !trimmed.is_empty() {
                     out.push(trimmed.to_owned());
@@ -360,10 +318,6 @@ fn collect_use_paths(node: Node<'_>, src: &[u8], prefix: &str, out: &mut Vec<Str
         }
         _ => {}
     }
-}
-
-fn compact_path(raw: &str) -> String {
-    raw.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 fn join_rust_path(prefix: &str, seg: &str) -> String {
@@ -402,7 +356,7 @@ fn visit(
     match node.kind() {
         "inner_attribute_item" | "attribute_item" => {
             let text = node_text(node, src);
-            let compact = compact_path(text);
+            let compact = compact_ws(text);
             if node.kind() == "inner_attribute_item" && compact == "#![no_std]" {
                 out.has_no_std = true;
             }
@@ -460,15 +414,9 @@ fn visit(
                             kind: FactKind::HostImport,
                             path: rel_path.to_owned(),
                             line,
-                            detail: p.clone(),
+                            detail: p,
                         });
                     }
-                    out.facts.push(SourceFact {
-                        kind: FactKind::AmbientImport,
-                        path: rel_path.to_owned(),
-                        line,
-                        detail: p,
-                    });
                 }
             }
             return;
@@ -536,7 +484,7 @@ fn visit(
         }
         "macro_invocation" => {
             if let Some(mac) = node.child_by_field_name("macro") {
-                let raw = compact_path(node_text(mac, src));
+                let raw = compact_ws(node_text(mac, src));
                 let leaf = raw.rsplit("::").next().unwrap_or(raw.as_str());
                 if CONSOLE_MACROS.contains(&leaf) {
                     out.facts.push(SourceFact {
@@ -568,7 +516,7 @@ fn visit(
                 .parent()
                 .is_some_and(|p| matches!(p.kind(), "scoped_identifier" | "scoped_type_identifier"));
             if !parent_is_scoped {
-                let path = compact_path(node_text(node, src));
+                let path = compact_ws(node_text(node, src));
                 let line = line_of(node);
                 if HOST_IMPORT_PREFIXES
                     .iter()
@@ -578,35 +526,19 @@ fn visit(
                         kind: FactKind::HostGlobal,
                         path: rel_path.to_owned(),
                         line,
-                        detail: path.clone(),
+                        detail: path,
                     });
                 }
-                out.facts.push(SourceFact {
-                    kind: FactKind::AmbientRef,
-                    path: rel_path.to_owned(),
-                    line,
-                    detail: path,
-                });
             }
         }
         "line_comment" | "block_comment" => {
             let raw = node_text(node, src);
-            let lower = raw.to_ascii_lowercase();
-            let line = line_of(node);
-            if lower.contains("todo(compat)") {
+            if raw.to_ascii_lowercase().contains("todo(compat)") {
                 out.facts.push(SourceFact {
                     kind: FactKind::Deprecation,
                     path: rel_path.to_owned(),
-                    line,
+                    line: line_of(node),
                     detail: String::from("TODO(compat)"),
-                });
-            }
-            if !is_rust_doc_comment(node.kind(), raw) && !(is_test && is_covers_comment(raw)) {
-                out.facts.push(SourceFact {
-                    kind: FactKind::ImplComment,
-                    path: rel_path.to_owned(),
-                    line,
-                    detail: String::from("comment"),
                 });
             }
             return;

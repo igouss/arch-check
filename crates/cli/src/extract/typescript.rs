@@ -3,11 +3,12 @@ use std::collections::BTreeSet;
 use arch_check_core::ir::{FactKind, SourceFact};
 use tree_sitter::{Node, Parser};
 
-use super::{FileAnalysis, is_allowed_test_read_path, is_covers_comment, is_source_dir_literal};
+use super::{
+    FileAnalysis, compact_ws, is_allowed_test_read_path, is_source_dir_literal, line_of, node_text,
+};
 
 const HOST_GLOBAL_OBJECTS: &[&str] = &["process", "window", "document"];
 const HOST_GLOBAL_CALLS: &[&str] = &["fetch", "setTimeout", "setInterval"];
-const AMBIENT_MEMBER_OBJECTS: &[&str] = &["Date", "performance", "Math", "crypto", "process"];
 
 pub fn analyze(rel_path: &str, content: &str, is_test: bool) -> FileAnalysis {
     let mut analysis = FileAnalysis::default();
@@ -37,24 +38,11 @@ pub fn analyze(rel_path: &str, content: &str, is_test: bool) -> FileAnalysis {
     analysis
 }
 
-fn node_text<'a>(node: Node<'_>, src: &'a [u8]) -> &'a str {
-    node.utf8_text(src).unwrap_or("")
-}
-
-fn line_of(node: Node<'_>) -> usize {
-    node.start_position().row + 1
-}
-
 fn strip_quotes(raw: &str) -> &str {
     raw.trim()
         .trim_matches('"')
         .trim_matches('\'')
         .trim_matches('`')
-}
-
-fn is_ts_doc_comment(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    trimmed.starts_with("/**") && !trimmed.starts_with("/***") && trimmed != "/**/"
 }
 
 fn collect_string_literals(node: Node<'_>, src: &[u8], out: &mut Vec<String>) {
@@ -81,14 +69,10 @@ fn subtree_has_ts_repo_anchor(node: Node<'_>, src: &[u8]) -> bool {
             }
         }
         "call_expression" => {
-            if let Some(func) = node.child_by_field_name("function") {
-                let text: String = node_text(func, src)
-                    .chars()
-                    .filter(|c| !c.is_whitespace())
-                    .collect();
-                if text == "process.cwd" {
-                    return true;
-                }
+            if let Some(func) = node.child_by_field_name("function")
+                && compact_ws(node_text(func, src)) == "process.cwd"
+            {
+                return true;
             }
         }
         "string" | "template_string" | "comment" | "regex" => return false,
@@ -193,10 +177,7 @@ fn check_ts_test_read_call(
     let Some(func) = node.child_by_field_name("function") else {
         return;
     };
-    let callee: String = node_text(func, src)
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
+    let callee = compact_ws(node_text(func, src));
 
     let is_content_read = match func.kind() {
         "identifier" => matches!(
@@ -256,31 +237,23 @@ fn check_ts_test_read_call(
         || subtree_references_ident(first_arg, src, repo_anchors);
     let direct_lit = direct_ts_path_literal(first_arg, src);
 
-    if is_content_read {
-        if anchored || direct_lit.is_some() {
-            let detail = direct_lit
-                .map(|p| format!("{callee}(\"{p}\")"))
-                .unwrap_or(callee);
-            out.facts.push(SourceFact {
-                kind: FactKind::TestReadsRepo,
-                path: rel_path.to_owned(),
-                line: line_of(node),
-                detail,
-            });
-        }
-    } else if is_dir_read {
+    let should_flag = if is_content_read {
+        anchored || direct_lit.is_some()
+    } else {
         let touches_source = lits.iter().any(|s| is_source_dir_literal(s));
-        if (anchored && touches_source) || direct_lit.is_some() {
-            let detail = direct_lit
-                .map(|p| format!("{callee}(\"{p}\")"))
-                .unwrap_or(callee);
-            out.facts.push(SourceFact {
-                kind: FactKind::TestReadsRepo,
-                path: rel_path.to_owned(),
-                line: line_of(node),
-                detail,
-            });
-        }
+        (anchored && touches_source) || direct_lit.is_some()
+    };
+
+    if should_flag {
+        let detail = direct_lit
+            .map(|p| format!("{callee}(\"{p}\")"))
+            .unwrap_or(callee);
+        out.facts.push(SourceFact {
+            kind: FactKind::TestReadsRepo,
+            path: rel_path.to_owned(),
+            line: line_of(node),
+            detail,
+        });
     }
 }
 
@@ -296,12 +269,6 @@ fn record_import_specifier(spec: &str, line: usize, rel_path: &str, out: &mut Fi
             detail: spec.to_owned(),
         });
     }
-    out.facts.push(SourceFact {
-        kind: FactKind::AmbientImport,
-        path: rel_path.to_owned(),
-        line,
-        detail: spec.to_owned(),
-    });
 }
 
 fn has_child_kind(node: Node<'_>, kind: &str) -> bool {
@@ -337,14 +304,6 @@ fn visit(
                     path: rel_path.to_owned(),
                     line,
                     detail: String::from("@deprecated"),
-                });
-            }
-            if !is_ts_doc_comment(text) && !(is_test && is_covers_comment(text)) {
-                out.facts.push(SourceFact {
-                    kind: FactKind::ImplComment,
-                    path: rel_path.to_owned(),
-                    line,
-                    detail: String::from("comment"),
                 });
             }
             return;
@@ -420,14 +379,6 @@ fn visit(
                         kind: FactKind::HostGlobal,
                         path: rel_path.to_owned(),
                         line,
-                        detail: full.clone(),
-                    });
-                }
-                if AMBIENT_MEMBER_OBJECTS.contains(&obj_name) {
-                    out.facts.push(SourceFact {
-                        kind: FactKind::AmbientRef,
-                        path: rel_path.to_owned(),
-                        line,
                         detail: full,
                     });
                 }
@@ -447,12 +398,6 @@ fn visit(
                             path: rel_path.to_owned(),
                             line,
                             detail: format!("{name}()"),
-                        });
-                        out.facts.push(SourceFact {
-                            kind: FactKind::AmbientRef,
-                            path: rel_path.to_owned(),
-                            line,
-                            detail: name.to_owned(),
                         });
                     }
                     if name == "require"
@@ -480,30 +425,14 @@ fn visit(
         "new_expression" => {
             if let Some(ctor) = node.child_by_field_name("constructor")
                 && ctor.kind() == "identifier"
+                && node_text(ctor, src) == "WebSocket"
             {
-                let name = node_text(ctor, src);
-                let line = line_of(node);
-                if name == "Date" {
-                    out.facts.push(SourceFact {
-                        kind: FactKind::AmbientRef,
-                        path: rel_path.to_owned(),
-                        line,
-                        detail: String::from("new Date"),
-                    });
-                } else if name == "WebSocket" {
-                    out.facts.push(SourceFact {
-                        kind: FactKind::HostGlobal,
-                        path: rel_path.to_owned(),
-                        line,
-                        detail: String::from("WebSocket"),
-                    });
-                    out.facts.push(SourceFact {
-                        kind: FactKind::AmbientRef,
-                        path: rel_path.to_owned(),
-                        line,
-                        detail: String::from("WebSocket"),
-                    });
-                }
+                out.facts.push(SourceFact {
+                    kind: FactKind::HostGlobal,
+                    path: rel_path.to_owned(),
+                    line: line_of(node),
+                    detail: String::from("WebSocket"),
+                });
             }
         }
         _ => {}

@@ -1,3 +1,0 @@
-extern service CMath {
-    fn fabs(x: f64) -> f64
-}

@@ -20,7 +20,6 @@ dependencies = [
  "serde_json",
  "toml",
  "tree-sitter",
- "tree-sitter-blood",
  "tree-sitter-rust",
  "tree-sitter-typescript",
 ]
@@ -252,14 +251,6 @@ dependencies = [
  "cc",
  "regex",
  "streaming-iterator",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-blood"
-version = "0.6.0"
-dependencies = [
- "cc",
  "tree-sitter-language",
 ]
 

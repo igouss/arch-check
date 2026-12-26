@@ -1,9 +1,8 @@
-pub mod blood;
-pub mod external;
 pub mod rust;
 pub mod typescript;
 
 use arch_check_core::ir::{Language, SourceFact};
+use tree_sitter::Node;
 
 #[derive(Debug, Default)]
 pub struct FileAnalysis {
@@ -13,18 +12,16 @@ pub struct FileAnalysis {
     pub has_extern_std: bool,
 }
 
-pub fn is_covers_comment(raw: &str) -> bool {
-    let inner = raw
-        .trim()
-        .trim_start_matches("///")
-        .trim_start_matches("//!")
-        .trim_start_matches("//")
-        .trim_start_matches("/**")
-        .trim_start_matches("/*!")
-        .trim_start_matches("/*")
-        .trim_end_matches("*/")
-        .trim();
-    inner.starts_with("covers:")
+pub(crate) fn node_text<'a>(node: Node<'_>, src: &'a [u8]) -> &'a str {
+    node.utf8_text(src).unwrap_or("")
+}
+
+pub(crate) fn line_of(node: Node<'_>) -> usize {
+    node.start_position().row + 1
+}
+
+pub(crate) fn compact_ws(raw: &str) -> String {
+    raw.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 pub fn is_allowed_test_read_path(raw: &str) -> bool {
@@ -47,31 +44,18 @@ pub fn is_source_dir_literal(raw: &str) -> bool {
         || norm.ends_with(".tsx")
         || norm.ends_with(".js")
         || norm.ends_with(".mjs")
-        || norm.ends_with(".blood")
         || norm.ends_with(".md")
         || norm.ends_with(".toml")
 }
 
 pub fn analyze_source(
-    language: &Language,
+    language: Language,
     rel_path: &str,
     content: &str,
     is_test: bool,
-    external_extractors: &[external::ExternalExtractor],
 ) -> FileAnalysis {
     match language {
         Language::Rust => rust::analyze(rel_path, content, is_test),
         Language::TypeScript => typescript::analyze(rel_path, content, is_test),
-        Language::Blood => blood::analyze(rel_path, content, is_test),
-        Language::Custom(name) => {
-            if let Some(ext) = external_extractors
-                .iter()
-                .find(|e| e.language.eq_ignore_ascii_case(name))
-            {
-                external::run_extractor(ext, rel_path, content, is_test)
-            } else {
-                FileAnalysis::default()
-            }
-        }
     }
 }

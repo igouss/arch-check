@@ -1,5 +1,0 @@
-Package {
-  name: "app-b"
-  caps: []
-  deps: ["app-a"]
-}

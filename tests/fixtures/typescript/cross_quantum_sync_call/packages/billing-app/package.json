@@ -1,8 +1,0 @@
-{
-  "name": "billing-app",
-  "type": "module",
-  "arch": {
-    "role": "app",
-    "context": "billing"
-  }
-}

@@ -1,10 +1,8 @@
-mod ambient_sync;
 mod extract;
 mod scan;
 
 use std::env;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use arch_check_core::rules::{LintGroup, lint_info};
@@ -15,10 +13,8 @@ fn print_usage() {
         "arch-check — polyglot Clippy-style architectural lint checker\n\n\
          USAGE:\n\
          \x20 arch-check [check] [ROOT] [--format text|json] [-D|--deny LINT] [-W|--warn LINT] [-A|--allow LINT]\n\
-         \x20 arch-check list [--lang rust|typescript|blood|generic|all] [--group GROUP]\n\
-         \x20 arch-check explain <LINT|GROUP|all>\n\
-         \x20 arch-check ambient [ROOT]\n\
-         \x20 arch-check fixtures [DIR]\n\n\
+         \x20 arch-check list [--lang rust|typescript|all] [--group GROUP]\n\
+         \x20 arch-check explain <LINT|GROUP|all>\n\n\
          LINT LEVELS:\n\
          \x20 -D, --deny <LINT|GROUP|all|warnings>    Treat matching lints (or warnings) as errors\n\
          \x20 -W, --warn <LINT|GROUP|all>             Emit warnings without failing the exit code\n\
@@ -34,7 +30,7 @@ fn run_list(lang_filter: Option<&str>, group_filter: Option<&str>) -> ExitCode {
             Some(g) => Some(g),
             None => {
                 eprintln!(
-                    "unknown group `{raw}` (expected purity|safety|structure|hygiene|boundaries|dependencies|authority)"
+                    "unknown group `{raw}` (expected purity|safety|structure|hygiene|dependencies)"
                 );
                 return ExitCode::FAILURE;
             }
@@ -43,20 +39,18 @@ fn run_list(lang_filter: Option<&str>, group_filter: Option<&str>) -> ExitCode {
     };
 
     if lang == "all" {
-        println!("LINT\tGROUP\tDEFAULT\tRUST\tTYPESCRIPT\tBLOOD\tGENERIC\tDESCRIPTION");
+        println!("LINT\tGROUP\tDEFAULT\tRUST\tTYPESCRIPT\tDESCRIPTION");
         for info in lint_catalog() {
             if group.is_some_and(|g| info.group != g) {
                 continue;
             }
             println!(
-                "arch::{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "arch::{}\t{}\t{}\t{}\t{}\t{}",
                 info.lint,
                 info.group,
                 info.default_level,
                 info.rust.as_str(),
                 info.typescript.as_str(),
-                info.blood.as_str(),
-                info.generic.as_str(),
                 info.summary
             );
         }
@@ -71,12 +65,8 @@ fn run_list(lang_filter: Option<&str>, group_filter: Option<&str>) -> ExitCode {
         let mode = match lang {
             "rust" | "rs" => info.rust,
             "typescript" | "ts" => info.typescript,
-            "blood" => info.blood,
-            "generic" => info.generic,
             other => {
-                eprintln!(
-                    "unknown language filter: {other} (expected rust|typescript|blood|generic|all)"
-                );
+                eprintln!("unknown language filter: {other} (expected rust|typescript|all)");
                 return ExitCode::FAILURE;
             }
         };
@@ -115,11 +105,9 @@ fn run_explain(target: &str) -> ExitCode {
         println!("Group:       arch::{}", info.group);
         println!("Default:     {}", info.default_level);
         println!(
-            "Enforcement: rust={} | typescript={} | blood={} | generic={}",
+            "Enforcement: rust={} | typescript={}",
             info.rust.as_str(),
-            info.typescript.as_str(),
-            info.blood.as_str(),
-            info.generic.as_str()
+            info.typescript.as_str()
         );
         println!("\nWhat it does:\n  {}", info.summary);
         println!("\nWhy it matters:\n  {}", info.why);
@@ -279,62 +267,6 @@ fn run_check(opts: &CheckOptions) -> ExitCode {
     }
 }
 
-fn collect_fixture_dirs(dir: &Path, out: &mut Vec<(Lint, PathBuf)>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if let Some(lint) = Lint::parse(name) {
-            out.push((lint, path));
-        } else {
-            collect_fixture_dirs(&path, out);
-        }
-    }
-}
-
-fn run_fixtures(dir: &Path) -> ExitCode {
-    let mut fixtures = Vec::new();
-    collect_fixture_dirs(dir, &mut fixtures);
-    if fixtures.is_empty() {
-        eprintln!(
-            "error[arch::missing_negative_fixture] {}: No negative fixtures found under directory.",
-            dir.display()
-        );
-        return ExitCode::FAILURE;
-    }
-
-    let mut failed = 0usize;
-    for (expected_lint, fixture_path) in &fixtures {
-        let snapshot = scan::scan_repo(fixture_path);
-        let findings = check_repo(&snapshot);
-        let matched = findings.iter().any(|f| f.lint == *expected_lint);
-        if !matched {
-            failed += 1;
-            let got: Vec<String> = findings.iter().map(ToString::to_string).collect();
-            eprintln!(
-                "error[arch::missing_negative_fixture] {}: Expected fixture to fail with lint arch::{expected_lint}, got: [{}]",
-                fixture_path.display(),
-                got.join("; ")
-            );
-        }
-    }
-
-    if failed > 0 {
-        ExitCode::FAILURE
-    } else {
-        println!("fixtures ok ({} negative fixtures verified)", fixtures.len());
-        ExitCode::SUCCESS
-    }
-}
-
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(first) = args.first().map(String::as_str) else {
@@ -375,27 +307,6 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        "ambient" => {
-            let root = args
-                .get(1)
-                .map_or_else(|| PathBuf::from("."), PathBuf::from);
-            match ambient_sync::sync_rust_ambient(&root) {
-                Ok(n) => {
-                    println!("ambient clippy.toml files updated ({n} crates)");
-                    ExitCode::SUCCESS
-                }
-                Err(msg) => {
-                    eprintln!("{msg}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        "fixtures" => {
-            let dir = args
-                .get(1)
-                .map_or_else(|| PathBuf::from("tests/fixtures"), PathBuf::from);
-            run_fixtures(&dir)
-        }
         "check" => match parse_check_args(&args[1..]) {
             Ok(opts) => run_check(&opts),
             Err(err) => {

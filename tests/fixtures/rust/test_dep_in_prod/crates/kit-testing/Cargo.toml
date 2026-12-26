@@ -5,4 +5,4 @@ edition = "2024"
 [lints]
 workspace = true
 [package.metadata.arch]
-role = "kit-testing"
+role = "test"
