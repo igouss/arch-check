@@ -117,16 +117,22 @@ fn run_explain(target: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutputFormat {
+    Text,
+    Json,
+}
+
 struct CheckOptions {
     root: PathBuf,
-    json: bool,
+    format: OutputFormat,
     overrides: Vec<(LintLevel, String)>,
 }
 
 fn parse_check_args(args: &[String]) -> Result<CheckOptions, String> {
     let mut opts = CheckOptions {
         root: PathBuf::from("."),
-        json: false,
+        format: OutputFormat::Text,
         overrides: Vec::new(),
     };
     let mut i = 0usize;
@@ -139,14 +145,14 @@ fn parse_check_args(args: &[String]) -> Result<CheckOptions, String> {
                     .map(String::as_str)
                     .ok_or_else(|| String::from("missing value after `--format`"))?;
                 match val {
-                    "json" => opts.json = true,
-                    "text" => opts.json = false,
+                    "json" => opts.format = OutputFormat::Json,
+                    "text" => opts.format = OutputFormat::Text,
                     other => return Err(format!("unknown format `{other}` (expected text|json)")),
                 }
                 i += 2;
             }
             "--json" => {
-                opts.json = true;
+                opts.format = OutputFormat::Json;
                 i += 1;
             }
             "-D" | "--deny" => {
@@ -212,53 +218,56 @@ fn run_check(opts: &CheckOptions) -> ExitCode {
     let warnings = findings.iter().filter(|f| f.level == LintLevel::Warn).count();
     let ok = errors == 0;
 
-    if opts.json {
-        let json_findings: Vec<serde_json::Value> = findings
-            .iter()
-            .map(|f| {
-                serde_json::json!({
-                    "lint": f.lint.as_str(),
-                    "group": f.lint.group().as_str(),
-                    "level": f.level.as_str(),
-                    "path": f.path,
-                    "line": f.line,
-                    "message": f.message,
+    match opts.format {
+        OutputFormat::Json => {
+            let json_findings: Vec<serde_json::Value> = findings
+                .iter()
+                .map(|f| {
+                    serde_json::json!({
+                        "lint": f.lint.as_str(),
+                        "group": f.lint.group().as_str(),
+                        "level": f.level.as_str(),
+                        "path": f.path,
+                        "line": f.line,
+                        "message": f.message,
+                    })
                 })
-            })
-            .collect();
-        let payload = serde_json::json!({
-            "ok": ok,
-            "units": snapshot.units.len(),
-            "errors": errors,
-            "warnings": warnings,
-            "findings": json_findings,
-        });
-        if let Ok(rendered) = serde_json::to_string_pretty(&payload) {
-            println!("{rendered}");
+                .collect();
+            let payload = serde_json::json!({
+                "ok": ok,
+                "units": snapshot.units.len(),
+                "errors": errors,
+                "warnings": warnings,
+                "findings": json_findings,
+            });
+            if let Ok(rendered) = serde_json::to_string_pretty(&payload) {
+                println!("{rendered}");
+            }
+            if ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
-        return if ok {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        };
-    }
+        OutputFormat::Text => {
+            for finding in &findings {
+                eprintln!("{finding}");
+            }
 
-    for finding in &findings {
-        eprintln!("{finding}");
-    }
-
-    if ok {
-        if warnings > 0 {
-            println!(
-                "arch-check ok ({} units verified, {warnings} warning(s))",
-                snapshot.units.len()
-            );
-        } else {
-            println!("arch-check ok ({} units verified)", snapshot.units.len());
+            if ok {
+                if warnings > 0 {
+                    println!(
+                        "arch-check ok ({} units verified, {warnings} warning(s))",
+                        snapshot.units.len()
+                    );
+                } else {
+                    println!("arch-check ok ({} units verified)", snapshot.units.len());
+                }
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
     }
 }
 
@@ -267,7 +276,7 @@ fn main() -> ExitCode {
     let Some(first) = args.first().map(String::as_str) else {
         let opts = CheckOptions {
             root: PathBuf::from("."),
-            json: false,
+            format: OutputFormat::Text,
             overrides: Vec::new(),
         };
         return run_check(&opts);

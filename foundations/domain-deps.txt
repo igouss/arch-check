@@ -1,3 +1,2 @@
 # Allowed external dependencies for domain and api crates (`arch::unlisted_domain_dep`)
 serde
-serde_derive

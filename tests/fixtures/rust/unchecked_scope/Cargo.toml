@@ -1,0 +1,13 @@
+[package]
+name = "root-cli"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[package.metadata.arch]
+role = "entry"
+
+[workspace]
+members = ["core-lib"]

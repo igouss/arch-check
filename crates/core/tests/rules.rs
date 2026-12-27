@@ -5,22 +5,38 @@ use alloc::vec::Vec;
 
 extern crate alloc;
 
-use arch_check_core::ir::{Language, RepoSnapshot, Role, Unit};
+use arch_check_core::ir::{
+    ExternalPathDep, Language, ManifestIssue, RepoSnapshot, Role, Unit, UnitKind,
+};
+use arch_check_core::rules::WarningMode;
 use arch_check_core::{Lint, LintConfig, LintLevel, check_repo, lint_catalog};
+
+fn unit_kind_for(language: Language) -> UnitKind {
+    match language {
+        Language::Rust => UnitKind::RustCrate {
+            has_workspace_lints: true,
+        },
+        Language::TypeScript => UnitKind::TypeScriptPackage { has_tsconfig: true },
+    }
+}
 
 fn base_unit(name: &str, language: Language, role: Role) -> Unit {
     Unit {
         name: String::from(name),
         manifest_path: String::from("manifest"),
-        language,
+        kind: unit_kind_for(language),
         role: Some(role),
         context: Some(String::from("demo")),
         prod_deps: Vec::new(),
-        is_tier0_file_unit: false,
-        has_workspace_lints: true,
-        has_tsconfig: true,
         src_test_files: Vec::new(),
     }
+}
+
+fn domain_with_violations() -> Unit {
+    let mut domain = base_unit("core", Language::Rust, Role::Domain);
+    domain.prod_deps = vec![String::from("unlisted-http")];
+    domain.src_test_files = vec![String::from("src/core_test.rs")];
+    domain
 }
 
 #[test]
@@ -47,15 +63,32 @@ fn graph_and_structure_lints_apply_identically_across_languages() {
         let repo = RepoSnapshot {
             units: vec![app, test_kit, domain, a, b, bad_meta],
             domain_deps_allow: vec![String::from("serde")],
+            metadata_issues: vec![ManifestIssue {
+                path: String::from("manifest"),
+                message: String::from("unknown field"),
+            }],
+            scope_issues: vec![ManifestIssue {
+                path: String::from("tsconfig.json"),
+                message: String::from("checks zero files"),
+            }],
+            external_path_deps: vec![ExternalPathDep {
+                manifest_path: String::from("manifest"),
+                dep_name: String::from("outside"),
+                raw_path: String::from("../outside"),
+            }],
             ..RepoSnapshot::default()
         };
 
         let lints: BTreeSet<Lint> = check_repo(&repo).into_iter().map(|f| f.lint).collect();
         for expected in [
             Lint::MissingUnitMetadata,
+            Lint::InvalidArchMetadata,
+            Lint::UncheckedScope,
             Lint::InlineCoreTests,
             Lint::ForbiddenWorkspaceDep,
             Lint::UnlistedDomainDep,
+            Lint::StaleDomainDep,
+            Lint::ExternalPathDep,
             Lint::CyclicDependency,
             Lint::TestDepInProd,
         ] {
@@ -68,33 +101,37 @@ fn graph_and_structure_lints_apply_identically_across_languages() {
 }
 
 #[test]
-fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
-    let mut domain = base_unit("core", Language::Rust, Role::Domain);
-    domain.prod_deps = vec![String::from("unlisted-http")];
-    domain.src_test_files = vec![String::from("src/core_test.rs")];
-
+fn group_allow_silences_dependencies_and_single_lint_warn_demotes_structure() {
     let mut cfg = LintConfig::default();
     assert!(cfg.apply("arch::dependencies", LintLevel::Allow).is_ok());
     assert!(cfg.apply("inline_core_tests", LintLevel::Warn).is_ok());
     assert!(cfg.apply("unknown_lint", LintLevel::Deny).is_err());
 
-    let repo = RepoSnapshot {
-        units: vec![domain.clone()],
-        lint_config: cfg.clone(),
+    let findings = check_repo(&RepoSnapshot {
+        units: vec![domain_with_violations()],
+        lint_config: cfg,
         ..RepoSnapshot::default()
-    };
-    let findings = check_repo(&repo);
+    });
     assert!(!findings.iter().any(|f| f.lint == Lint::UnlistedDomainDep));
     assert!(
         findings
             .iter()
             .any(|f| f.lint == Lint::InlineCoreTests && f.level == LintLevel::Warn)
     );
+}
 
-    assert!(cfg.apply("warnings", LintLevel::Deny).is_ok());
+#[test]
+fn warning_mode_deny_promotes_warnings_and_allow_silences_warnings() {
+    let mut deny_cfg = LintConfig {
+        warnings: WarningMode::Deny,
+        ..LintConfig::default()
+    };
+    assert!(deny_cfg.apply("arch::dependencies", LintLevel::Allow).is_ok());
+    assert!(deny_cfg.apply("inline_core_tests", LintLevel::Warn).is_ok());
+
     let promoted = check_repo(&RepoSnapshot {
-        units: vec![domain],
-        lint_config: cfg,
+        units: vec![domain_with_violations()],
+        lint_config: deny_cfg,
         ..RepoSnapshot::default()
     });
     assert!(
@@ -103,6 +140,23 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
             .any(|f| f.lint == Lint::InlineCoreTests && f.level == LintLevel::Deny)
     );
 
+    let mut allow_cfg = LintConfig {
+        warnings: WarningMode::Allow,
+        ..LintConfig::default()
+    };
+    assert!(allow_cfg.apply("arch::dependencies", LintLevel::Allow).is_ok());
+    assert!(allow_cfg.apply("inline_core_tests", LintLevel::Warn).is_ok());
+
+    let silenced = check_repo(&RepoSnapshot {
+        units: vec![domain_with_violations()],
+        lint_config: allow_cfg,
+        ..RepoSnapshot::default()
+    });
+    assert!(silenced.is_empty());
+}
+
+#[test]
+fn lint_catalog_entries_round_trip_without_duplicates() {
     let catalog = lint_catalog();
     assert!(!catalog.is_empty());
     let mut seen = BTreeSet::new();
@@ -115,4 +169,20 @@ fn clippy_style_lint_levels_support_allow_warn_groups_and_deny_warnings() {
         assert_eq!(Lint::parse(info.lint.as_str()), Some(info.lint));
         assert_eq!(arch_check_core::rules::lint_info(info.lint), info);
     }
+}
+
+#[test]
+fn duplicate_unit_names_are_rejected() {
+    let a = base_unit("dup", Language::Rust, Role::Domain);
+    let b = base_unit("dup", Language::Rust, Role::Entry);
+    let findings = check_repo(&RepoSnapshot {
+        units: vec![a, b],
+        ..RepoSnapshot::default()
+    });
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.lint == Lint::InvalidArchMetadata && f.level == LintLevel::Deny),
+        "expected duplicate unit name finding, got {findings:#?}"
+    );
 }

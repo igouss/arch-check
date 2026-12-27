@@ -1,0 +1,8 @@
+{
+  "name": "demo",
+  "type": "module",
+  "arch": {
+    "role": "domain",
+    "max_pub_items": 8
+  }
+}

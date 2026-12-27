@@ -1,0 +1,8 @@
+tier = 0
+
+[[unit]]
+name = "core"
+path = "."
+language = "typescript"
+role = "domain"
+files = ["index.ts"]

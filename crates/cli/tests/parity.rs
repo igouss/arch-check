@@ -99,33 +99,40 @@ fn rust_workspace_outside_crates_and_renamed_deps_are_checked() {
 }
 
 #[test]
-fn toml_lint_config_and_level_overrides_work() {
-    let mut snapshot = scan_repo(&case_fixture("clippy_flags_warn"));
-
-    let warn_findings = check_repo(&snapshot);
+fn toml_lint_config_emits_configured_warning_level() {
+    let snapshot = scan_repo(&case_fixture("clippy_flags_warn"));
+    let findings = check_repo(&snapshot);
     assert!(
-        warn_findings
+        findings
             .iter()
             .any(|f| f.lint == Lint::UnlistedDomainDep && f.level == LintLevel::Warn),
-        "expected warning finding, got:\n{warn_findings:#?}"
+        "expected warning finding, got:\n{findings:#?}"
     );
+}
 
+#[test]
+fn deny_warnings_override_promotes_toml_warning_to_error() {
+    let mut snapshot = scan_repo(&case_fixture("clippy_flags_warn"));
     snapshot
         .lint_config
         .apply("warnings", LintLevel::Deny)
-        .unwrap();
-    let deny_findings = check_repo(&snapshot);
+        .expect("warnings override applies");
+    let findings = check_repo(&snapshot);
     assert!(
-        deny_findings
+        findings
             .iter()
             .any(|f| f.lint == Lint::UnlistedDomainDep && f.level == LintLevel::Deny),
-        "expected warning promoted to error, got:\n{deny_findings:#?}"
+        "expected warning promoted to error, got:\n{findings:#?}"
     );
+}
 
+#[test]
+fn group_allow_override_silences_dependencies_findings() {
+    let mut snapshot = scan_repo(&case_fixture("clippy_flags_warn"));
     snapshot
         .lint_config
         .apply("arch::dependencies", LintLevel::Allow)
-        .unwrap();
+        .expect("group override applies");
     assert!(check_repo(&snapshot).is_empty());
 
     let info = lint_info(Lint::ForbiddenWorkspaceDep);

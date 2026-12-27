@@ -85,9 +85,13 @@ impl fmt::Display for LintLevel {
 #[serde(rename_all = "snake_case")]
 pub enum Lint {
     MissingUnitMetadata,
+    InvalidArchMetadata,
+    UncheckedScope,
     InlineCoreTests,
     ForbiddenWorkspaceDep,
     UnlistedDomainDep,
+    StaleDomainDep,
+    ExternalPathDep,
     CyclicDependency,
     TestDepInProd,
 }
@@ -97,9 +101,13 @@ impl Lint {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::MissingUnitMetadata => "missing_unit_metadata",
+            Self::InvalidArchMetadata => "invalid_arch_metadata",
+            Self::UncheckedScope => "unchecked_scope",
             Self::InlineCoreTests => "inline_core_tests",
             Self::ForbiddenWorkspaceDep => "forbidden_workspace_dep",
             Self::UnlistedDomainDep => "unlisted_domain_dep",
+            Self::StaleDomainDep => "stale_domain_dep",
+            Self::ExternalPathDep => "external_path_dep",
             Self::CyclicDependency => "cyclic_dependency",
             Self::TestDepInProd => "test_dep_in_prod",
         }
@@ -115,9 +123,13 @@ impl Lint {
         let norm = raw.trim().strip_prefix("arch::").unwrap_or(raw.trim());
         match norm {
             "missing_unit_metadata" => Some(Self::MissingUnitMetadata),
+            "invalid_arch_metadata" => Some(Self::InvalidArchMetadata),
+            "unchecked_scope" => Some(Self::UncheckedScope),
             "inline_core_tests" => Some(Self::InlineCoreTests),
             "forbidden_workspace_dep" => Some(Self::ForbiddenWorkspaceDep),
             "unlisted_domain_dep" => Some(Self::UnlistedDomainDep),
+            "stale_domain_dep" => Some(Self::StaleDomainDep),
+            "external_path_dep" => Some(Self::ExternalPathDep),
             "cyclic_dependency" => Some(Self::CyclicDependency),
             "test_dep_in_prod" => Some(Self::TestDepInProd),
             _ => None,
@@ -131,31 +143,30 @@ impl fmt::Display for Lint {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WarningMode {
+    #[default]
+    Default,
+    Deny,
+    Allow,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LintConfig {
     pub overrides: BTreeMap<Lint, LintLevel>,
-    pub deny_warnings: bool,
-    pub allow_warnings: bool,
+    pub warnings: WarningMode,
 }
 
 impl LintConfig {
     pub fn apply(&mut self, target: &str, level: LintLevel) -> Result<(), String> {
         let norm = target.trim().strip_prefix("arch::").unwrap_or(target.trim());
         if norm == "warnings" {
-            match level {
-                LintLevel::Deny => {
-                    self.deny_warnings = true;
-                    self.allow_warnings = false;
-                }
-                LintLevel::Allow => {
-                    self.allow_warnings = true;
-                    self.deny_warnings = false;
-                }
-                LintLevel::Warn => {
-                    self.deny_warnings = false;
-                    self.allow_warnings = false;
-                }
-            }
+            self.warnings = match level {
+                LintLevel::Deny => WarningMode::Deny,
+                LintLevel::Allow => WarningMode::Allow,
+                LintLevel::Warn => WarningMode::Default,
+            };
             return Ok(());
         }
         if norm == "all" {
@@ -188,12 +199,16 @@ impl LintConfig {
             .get(&lint)
             .copied()
             .unwrap_or_else(|| lint_info(lint).default_level);
-        match base {
-            LintLevel::Warn if self.deny_warnings => LintLevel::Deny,
-            LintLevel::Warn if self.allow_warnings => LintLevel::Allow,
-            LintLevel::Warn => LintLevel::Warn,
-            LintLevel::Allow => LintLevel::Allow,
-            LintLevel::Deny => LintLevel::Deny,
+        match (base, self.warnings) {
+            (LintLevel::Warn, WarningMode::Deny) => LintLevel::Deny,
+            (LintLevel::Warn, WarningMode::Allow) => LintLevel::Allow,
+            (LintLevel::Warn, WarningMode::Default) => LintLevel::Warn,
+            (LintLevel::Allow, WarningMode::Default | WarningMode::Deny | WarningMode::Allow) => {
+                LintLevel::Allow
+            }
+            (LintLevel::Deny, WarningMode::Default | WarningMode::Deny | WarningMode::Allow) => {
+                LintLevel::Deny
+            }
         }
     }
 }
@@ -263,6 +278,28 @@ const MISSING_UNIT_METADATA: LintInfo = LintInfo {
     typescript: Enforcement::Graph,
 };
 
+const INVALID_ARCH_METADATA: LintInfo = LintInfo {
+    lint: Lint::InvalidArchMetadata,
+    group: LintGroup::Structure,
+    default_level: LintLevel::Deny,
+    summary: "Architecture manifests and Tier-0 file declarations are valid, current, and complete",
+    why: "Malformed configs, stale unknown fields, deleted file entries, or unclassified source files silently weaken architecture boundaries.",
+    how_to_fix: "Fix parse errors, remove stale fields from `foundations/arch.toml` / `[package.metadata.arch]` / `package.json#arch`, and ensure Tier-0 `files` match actual source files.",
+    rust: Enforcement::Graph,
+    typescript: Enforcement::Graph,
+};
+
+const UNCHECKED_SCOPE: LintInfo = LintInfo {
+    lint: Lint::UncheckedScope,
+    group: LintGroup::Structure,
+    default_level: LintLevel::Deny,
+    summary: "Compiler and workspace scopes cannot silently check zero files or skip members",
+    why: "A `tsconfig.json` extending a base config without `include`/`files`, dead glob patterns, or a mixed Cargo root workspace without complete `default-members` produces false-green checks.",
+    how_to_fix: "Set explicit non-empty `include`/`files` matching real source files in `tsconfig.json`, and list all members in `workspace.default-members` for mixed root+workspace `Cargo.toml`.",
+    rust: Enforcement::Graph,
+    typescript: Enforcement::Graph,
+};
+
 const INLINE_CORE_TESTS: LintInfo = LintInfo {
     lint: Lint::InlineCoreTests,
     group: LintGroup::Structure,
@@ -296,6 +333,28 @@ const UNLISTED_DOMAIN_DEP: LintInfo = LintInfo {
     typescript: Enforcement::Graph,
 };
 
+const STALE_DOMAIN_DEP: LintInfo = LintInfo {
+    lint: Lint::StaleDomainDep,
+    group: LintGroup::Dependencies,
+    default_level: LintLevel::Deny,
+    summary: "Every entry in `foundations/domain-deps.txt` is actively used by a pure-core unit",
+    why: "Stale allow-list entries silently re-authorize removed dependencies if reintroduced later.",
+    how_to_fix: "Remove unused entries from `foundations/domain-deps.txt`.",
+    rust: Enforcement::Graph,
+    typescript: Enforcement::Graph,
+};
+
+const EXTERNAL_PATH_DEP: LintInfo = LintInfo {
+    lint: Lint::ExternalPathDep,
+    group: LintGroup::Dependencies,
+    default_level: LintLevel::Deny,
+    summary: "Local path dependencies stay strictly inside the repository root",
+    why: "Out-of-tree `path = \"../...\"` or `file:../...` dependencies break standalone installs, CI, and isolated sandboxes.",
+    how_to_fix: "Replace out-of-tree path dependencies with published registry or git dependencies.",
+    rust: Enforcement::Graph,
+    typescript: Enforcement::Graph,
+};
+
 const CYCLIC_DEPENDENCY: LintInfo = LintInfo {
     lint: Lint::CyclicDependency,
     group: LintGroup::Dependencies,
@@ -320,9 +379,13 @@ const TEST_DEP_IN_PROD: LintInfo = LintInfo {
 
 const CATALOG: &[LintInfo] = &[
     MISSING_UNIT_METADATA,
+    INVALID_ARCH_METADATA,
+    UNCHECKED_SCOPE,
     INLINE_CORE_TESTS,
     FORBIDDEN_WORKSPACE_DEP,
     UNLISTED_DOMAIN_DEP,
+    STALE_DOMAIN_DEP,
+    EXTERNAL_PATH_DEP,
     CYCLIC_DEPENDENCY,
     TEST_DEP_IN_PROD,
 ];
@@ -336,9 +399,13 @@ pub const fn lint_catalog() -> &'static [LintInfo] {
 pub const fn lint_info(lint: Lint) -> &'static LintInfo {
     match lint {
         Lint::MissingUnitMetadata => &MISSING_UNIT_METADATA,
+        Lint::InvalidArchMetadata => &INVALID_ARCH_METADATA,
+        Lint::UncheckedScope => &UNCHECKED_SCOPE,
         Lint::InlineCoreTests => &INLINE_CORE_TESTS,
         Lint::ForbiddenWorkspaceDep => &FORBIDDEN_WORKSPACE_DEP,
         Lint::UnlistedDomainDep => &UNLISTED_DOMAIN_DEP,
+        Lint::StaleDomainDep => &STALE_DOMAIN_DEP,
+        Lint::ExternalPathDep => &EXTERNAL_PATH_DEP,
         Lint::CyclicDependency => &CYCLIC_DEPENDENCY,
         Lint::TestDepInProd => &TEST_DEP_IN_PROD,
     }

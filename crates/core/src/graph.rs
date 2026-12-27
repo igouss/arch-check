@@ -3,16 +3,61 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::ir::{Language, RepoSnapshot, Role, Unit};
+use crate::ir::{Language, RepoSnapshot, Role, Unit, UnitKind};
 use crate::rules::{Finding, Lint, LintLevel};
 
 pub fn check_graph(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
+    for issue in &repo.metadata_issues {
+        findings.push(Finding {
+            lint: Lint::InvalidArchMetadata,
+            level: LintLevel::Deny,
+            path: issue.path.clone(),
+            line: None,
+            message: issue.message.clone(),
+        });
+    }
+
+    for issue in &repo.scope_issues {
+        findings.push(Finding {
+            lint: Lint::UncheckedScope,
+            level: LintLevel::Deny,
+            path: issue.path.clone(),
+            line: None,
+            message: issue.message.clone(),
+        });
+    }
+
+    for dep in &repo.external_path_deps {
+        findings.push(Finding {
+            lint: Lint::ExternalPathDep,
+            level: LintLevel::Deny,
+            path: dep.manifest_path.clone(),
+            line: None,
+            message: format!(
+                "Replace out-of-tree path dependency \"{}\" (`{}`) with a published or git dependency.",
+                dep.dep_name, dep.raw_path
+            ),
+        });
+    }
+
     let mut by_name: BTreeMap<&str, &Unit> = BTreeMap::new();
     for unit in &repo.units {
-        by_name.insert(unit.name.as_str(), unit);
+        if let Some(prev) = by_name.insert(unit.name.as_str(), unit) {
+            findings.push(Finding {
+                lint: Lint::InvalidArchMetadata,
+                level: LintLevel::Deny,
+                path: unit.manifest_path.clone(),
+                line: None,
+                message: format!(
+                    "Duplicate unit name \"{}\" (already declared in `{}`).",
+                    unit.name, prev.manifest_path
+                ),
+            });
+        }
     }
 
     let domain_allow: BTreeSet<&str> = repo.domain_deps_allow.iter().map(String::as_str).collect();
+    let mut used_domain_deps: BTreeSet<&str> = BTreeSet::new();
 
     for unit in &repo.units {
         check_unit_metadata(unit, findings);
@@ -32,7 +77,28 @@ pub fn check_graph(repo: &RepoSnapshot, findings: &mut Vec<Finding>) {
                 });
             }
         }
-        check_unit_deps(unit, role, &by_name, &domain_allow, findings);
+        check_unit_deps(
+            unit,
+            role,
+            &by_name,
+            &domain_allow,
+            &mut used_domain_deps,
+            findings,
+        );
+    }
+
+    for allowed in &repo.domain_deps_allow {
+        if !used_domain_deps.contains(allowed.as_str()) {
+            findings.push(Finding {
+                lint: Lint::StaleDomainDep,
+                level: LintLevel::Deny,
+                path: String::from("foundations/domain-deps.txt"),
+                line: None,
+                message: format!(
+                    "Remove unused allow-list entry \"{allowed}\" from `foundations/domain-deps.txt`."
+                ),
+            });
+        }
     }
 
     check_cycles(&repo.units, &by_name, findings);
@@ -118,7 +184,7 @@ fn check_cycles(units: &[Unit], by_name: &BTreeMap<&str, &Unit>, findings: &mut 
 
 fn check_unit_metadata(unit: &Unit, findings: &mut Vec<Finding>) {
     if unit.role.is_none() {
-        let fix = match unit.language {
+        let fix = match unit.kind.language() {
             Language::Rust => {
                 "Declare a valid `role` under `[package.metadata.arch]` in Cargo.toml."
             }
@@ -135,43 +201,45 @@ fn check_unit_metadata(unit: &Unit, findings: &mut Vec<Finding>) {
         });
     }
 
-    if !unit.is_tier0_file_unit {
-        match unit.language {
-            Language::Rust => {
-                if !unit.has_workspace_lints {
-                    findings.push(Finding {
-                        lint: Lint::MissingUnitMetadata,
-                        level: LintLevel::Deny,
-                        path: unit.manifest_path.clone(),
-                        line: None,
-                        message: String::from(
-                            "Add `[lints] workspace = true` to inherit workspace lints.",
-                        ),
-                    });
-                }
-            }
-            Language::TypeScript => {
-                if !unit.has_tsconfig {
-                    findings.push(Finding {
-                        lint: Lint::MissingUnitMetadata,
-                        level: LintLevel::Deny,
-                        path: unit.manifest_path.clone(),
-                        line: None,
-                        message: String::from(
-                            "Add a package-level `tsconfig.json` extending `tsconfig.base.json`.",
-                        ),
-                    });
-                }
-            }
+    match unit.kind {
+        UnitKind::Tier0File { .. } => {}
+        UnitKind::RustCrate {
+            has_workspace_lints: false,
+        } => {
+            findings.push(Finding {
+                lint: Lint::MissingUnitMetadata,
+                level: LintLevel::Deny,
+                path: unit.manifest_path.clone(),
+                line: None,
+                message: String::from("Add `[lints] workspace = true` to inherit workspace lints."),
+            });
         }
+        UnitKind::RustCrate {
+            has_workspace_lints: true,
+        } => {}
+        UnitKind::TypeScriptPackage {
+            has_tsconfig: false,
+        } => {
+            findings.push(Finding {
+                lint: Lint::MissingUnitMetadata,
+                level: LintLevel::Deny,
+                path: unit.manifest_path.clone(),
+                line: None,
+                message: String::from(
+                    "Add a package-level `tsconfig.json` extending `tsconfig.base.json`.",
+                ),
+            });
+        }
+        UnitKind::TypeScriptPackage { has_tsconfig: true } => {}
     }
 }
 
-fn check_unit_deps(
-    unit: &Unit,
+fn check_unit_deps<'a>(
+    unit: &'a Unit,
     role: Role,
-    by_name: &BTreeMap<&str, &Unit>,
+    by_name: &BTreeMap<&'a str, &'a Unit>,
     domain_allow: &BTreeSet<&str>,
+    used_domain_deps: &mut BTreeSet<&'a str>,
     findings: &mut Vec<Finding>,
 ) {
     for dep_name in &unit.prod_deps {
@@ -215,17 +283,20 @@ fn check_unit_deps(
                     });
                 }
             }
-        } else if role.is_pure_core() && !domain_allow.contains(dep_name.as_str()) {
-            findings.push(Finding {
-                lint: Lint::UnlistedDomainDep,
-                level: LintLevel::Deny,
-                path: unit.manifest_path.clone(),
-                line: None,
-                message: format!(
-                    "Remove external dependency \"{dep_name}\" from {} or allow-list it in `foundations/domain-deps.txt`.",
-                    role.as_str()
-                ),
-            });
+        } else if role.is_pure_core() {
+            used_domain_deps.insert(dep_name.as_str());
+            if !domain_allow.contains(dep_name.as_str()) {
+                findings.push(Finding {
+                    lint: Lint::UnlistedDomainDep,
+                    level: LintLevel::Deny,
+                    path: unit.manifest_path.clone(),
+                    line: None,
+                    message: format!(
+                        "Remove external dependency \"{dep_name}\" from {} or allow-list it in `foundations/domain-deps.txt`.",
+                        role.as_str()
+                    ),
+                });
+            }
         }
     }
 }

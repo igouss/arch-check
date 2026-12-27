@@ -2,7 +2,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     Rust,
@@ -80,23 +80,55 @@ impl Role {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UnitKind {
+    Tier0File { language: Language },
+    RustCrate { has_workspace_lints: bool },
+    TypeScriptPackage { has_tsconfig: bool },
+}
+
+impl UnitKind {
+    #[must_use]
+    pub const fn language(self) -> Language {
+        match self {
+            Self::Tier0File { language } => language,
+            Self::RustCrate { .. } => Language::Rust,
+            Self::TypeScriptPackage { .. } => Language::TypeScript,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unit {
     pub name: String,
     pub manifest_path: String,
-    pub language: Language,
+    pub kind: UnitKind,
     pub role: Option<Role>,
     pub context: Option<String>,
     pub prod_deps: Vec<String>,
-    pub is_tier0_file_unit: bool,
-    pub has_workspace_lints: bool,
-    pub has_tsconfig: bool,
     pub src_test_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestIssue {
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalPathDep {
+    pub manifest_path: String,
+    pub dep_name: String,
+    pub raw_path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RepoSnapshot {
     pub units: Vec<Unit>,
     pub domain_deps_allow: Vec<String>,
+    pub metadata_issues: Vec<ManifestIssue>,
+    pub scope_issues: Vec<ManifestIssue>,
+    pub external_path_deps: Vec<ExternalPathDep>,
     pub lint_config: crate::rules::LintConfig,
 }
